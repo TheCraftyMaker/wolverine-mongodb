@@ -280,7 +280,9 @@ coercion, unlike Cosmos/RavenDb).
   every saga/entity frame constructor **and** at runtime from the `MongoSagaOperations`/`MongoEntityOperations` collection accessors — the
   runtime leg is required because `TypeLoadMode.Static` never constructs frames (`HandlerChain.cs:333-359` attaches pre-generated types
   without calling `AssembleTypes`). This is **not** the process-global serializer/convention mutation the library forswears: no
-  serializer, no convention, no convention pack, and no behavior change for any type Wolverine does not persist.
+  serializer, no convention, no convention pack, and no behavior change for any type Wolverine does not persist. When Wolverine's
+  convention names no member, `ResolveIdMember` takes the member the driver already maps as `_id` (`[BsonId]` on a member with a name
+  of its own, or an application class map).
 - **Saga types are rejected on the generic storage-action paths (LD4, F7):** a non-saga handler returning `Delete<TSaga>` or
   `IStorageAction<TSaga>` throws `InvalidOperationException` at codegen (host build — the guards sit in `DetermineDeleteFrame(Variable,
   …)` and `DetermineStorageActionFrame`, which Wolverine reaches eagerly from `HandlerGraph.Compile` → `SideEffectPolicy`). Nothing
@@ -391,6 +393,8 @@ coercion, unlike Cosmos/RavenDb).
 - **`[All]`/`[FirstOrDefault]`/`[Queryable]` are plain reads of the type's collection** (`EntityQueryFrames.cs`), resolving the session non-forcingly like `LoadEntityFrame`; a `Saga` type reads `wolverine_saga_*` (reads carry no version guard, so this is safe where LD4 rejects saga *writes*).
   Under `AutoApplyTransactions`, core gives a chain whose only store access is an `[All]` or `[Entity]` read a transaction
   (GH-4717). `[NonTransactional]` opts out, and only then does the read run session-less.
+  These reads never filter on `_id`, so they align through `MongoIdentityMapping.EnsureIdMemberIfAny`, which accepts a type with
+  no identity member (a singleton settings document, read with `[BsonIgnoreExtraElements]`).
 - **Logical deduplication: sessionless claim, core-owned release.** Core inserts the claim frame at `Middleware[0]`, before the
   session exists, so the claim is an `_id`-unique insert of its own and a duplicate key never aborts a handler transaction. Core
   owns the release: `ReleaseDeduplicationIdOnFailureFrame` (GH-4180) calls `IMessageDeduplicator.ReleaseAsync` once, after the

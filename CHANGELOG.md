@@ -41,6 +41,10 @@ The major version tracks Wolverine's major version.
 - **`IsHandledAsync` reports by status.** A row counts as handled only when its status is `Handled`.
 - **A late retry never revives a handled message.** Rescheduling a retry for an envelope that is already handled leaves the
   handled document unchanged.
+- **`[BsonId]` entities and documents without an identity member.** An entity keyed by `[BsonId]` on a member that no Wolverine
+  convention names (for example `IsoCode`) failed at codegen; the member the driver maps as `_id` is now its identity. `[All]`,
+  `[FirstOrDefault]` and `[Queryable]` never filter on `_id`, and now read a document type that has no identity member at all
+  (#321).
 
 ## [1.1.0] - 2026-09-18
 

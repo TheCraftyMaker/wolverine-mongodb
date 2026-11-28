@@ -44,6 +44,7 @@ namespace Wolverine.MongoDB.Internals;
 internal static class MongoIdentityMapping
 {
     private static readonly ConcurrentDictionary<Type, bool> _aligned = new();
+    private static readonly ConcurrentDictionary<Type, bool> _withoutIdentity = new();
     private static readonly object _gate = new();
 
     /// <summary>
@@ -51,10 +52,37 @@ internal static class MongoIdentityMapping
     /// resolution point for sagas and entities alike; throws rather than guessing "Id".
     /// </summary>
     internal static MemberInfo ResolveIdMember(Type documentType)
-        => SagaChain.DetermineSagaIdMember(documentType, documentType)
+        => tryResolveIdMember(documentType)
            ?? throw new ArgumentException(
                $"Unable to determine the identity member for {documentType.FullNameInCode()}",
                nameof(documentType));
+
+    /// <summary>
+    /// Wolverine's convention first. When it names no member, the member the driver maps as <c>_id</c>
+    /// (<c>[BsonId]</c> on a member with a name of its own, or an application class map) is the identity,
+    /// because the driver already writes and reads it as <c>_id</c>. <c>null</c> when neither names one.
+    /// </summary>
+    private static MemberInfo? tryResolveIdMember(Type documentType)
+        => SagaChain.DetermineSagaIdMember(documentType, documentType) ?? driverIdMember(documentType)?.MemberInfo;
+
+    /// <summary>
+    /// For the whole-collection reads (<c>[All]</c>, <c>[FirstOrDefault]</c>, <c>[Queryable]</c>), which never
+    /// filter on <c>_id</c>. A document type with no identity member is legal there, for example a singleton
+    /// settings document. Aligns the identity member when the type has one.
+    /// </summary>
+    internal static void EnsureIdMemberIfAny(Type documentType)
+    {
+        if (_aligned.ContainsKey(documentType) || _withoutIdentity.ContainsKey(documentType)) return;
+
+        var idMember = tryResolveIdMember(documentType);
+        if (idMember is null)
+        {
+            _withoutIdentity[documentType] = true;
+            return;
+        }
+
+        EnsureIdMember(documentType, idMember);
+    }
 
     /// <summary>
     /// Resolve-then-ensure. Used where the caller has no <see cref="MemberInfo"/> in hand.
