@@ -130,14 +130,9 @@ public class durability_agent_shutdown
         var tick = (Task)typeof(MongoDbDurabilityAgent)
             .GetMethod("runScheduledJobs", BindingFlags.NonPublic | BindingFlags.Instance)!
             .Invoke(agent, [cancellation.Token])!;
-        try
-        {
-            await tick;
-        }
-        catch (OperationCanceledException)
-        {
-            // The loop that calls the tick ends on cancellation, like the other durability loops.
-        }
+
+        // The cancellation reaches the loop that runs the tick, which then ends like the other durability loops.
+        await Should.ThrowAsync<OperationCanceledException>(() => tick);
 
         errors.Where(x => x.StartsWith(typeof(MongoDbDurabilityAgent).FullName!)).ShouldBeEmpty();
     }
