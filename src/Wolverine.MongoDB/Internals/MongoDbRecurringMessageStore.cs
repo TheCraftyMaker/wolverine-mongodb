@@ -67,6 +67,9 @@ public sealed class MongoDbRecurringMessageStore : IRecurringMessageStore
 
     public Task RecordPublishedAsync(RecurringMessageRecord record, CancellationToken token = default)
     {
+        // The name is the document's _id. Same refusal as RdbmsRecurringMessageStore.
+        if (string.IsNullOrEmpty(record.Name)) throw new ArgumentOutOfRangeException(nameof(record), "Name is required");
+
         // Overwrites the publish bookkeeping only. `paused` / `pausedAt` / `triggerRequestedAt` are left
         // alone on an existing document — a publish is never permission to un-pause — and a brand-new
         // document starts un-paused.

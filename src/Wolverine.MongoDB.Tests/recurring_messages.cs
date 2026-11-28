@@ -69,6 +69,18 @@ public class recurring_messages
         buildStore(role: MessageStoreRole.Ancillary).RecurringMessages.ShouldBeSameAs(NullRecurringMessageStore.Instance);
     }
 
+    /// <summary>The schedule name is the document's _id, so a record without one is refused, as the RDBMS store does.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData(null)]
+    public async Task a_record_without_a_name_is_refused(string? name)
+    {
+        var store = buildStore().RecurringMessages;
+
+        await Should.ThrowAsync<ArgumentOutOfRangeException>(() => store.RecordPublishedAsync(
+            new RecurringMessageRecord { Name = name!, CronExpression = "* * * * *", LastUpdated = DateTimeOffset.UtcNow }, Ct));
+    }
+
     [Fact]
     public async Task recording_a_publish_never_unpauses_and_a_new_schedule_starts_running()
     {
