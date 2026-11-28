@@ -43,7 +43,7 @@ internal class MongoDbControlTransport : ITransport, IAsyncDisposable
     public Endpoint GetOrCreateEndpoint(Uri uri) => _endpoints[Guid.Parse(uri.Host)];
 
     public Endpoint? TryGetEndpoint(Uri uri)
-        => _endpoints.TryFind(Guid.Parse(uri.Host), out var endpoint) ? endpoint : null;
+        => Guid.TryParse(uri.Host, out var nodeId) && _endpoints.TryFind(nodeId, out var endpoint) ? endpoint : null;
 
     public IEnumerable<Endpoint> Endpoints() => _endpoints;
 
