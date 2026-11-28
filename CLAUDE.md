@@ -216,7 +216,10 @@ coercion, unlike Cosmos/RavenDb).
     `add_assignment_moves_the_row_to_the_new_node` (`NodePersistenceCompliance.cs:254-265`) needs the unconditional one to stay
     unconditional.
 - **`LoadOutgoingAsync` is owner-scoped and batch-limited:** only envelopes with `OwnerId == 0` (globally-owned / unclaimed) are returned, capped at `Durability.RecoveryBatchSize`. Envelopes owned by a live node are in-flight and must never be handed to recovery.
-- **CAS-guarded outgoing recovery:** `RecoverOrphanedOutgoingAsync` uses a filter guard (`OwnerId == AnyNode`) on the claim `UpdateMany` and re-reads which ids this node actually won before enqueuing — prevents double-sends when two nodes race for the same orphaned envelopes.
+- **CAS-guarded outgoing recovery:** `RecoverOrphanedOutgoingAsync` uses a filter guard (`OwnerId == AnyNode`) on the claim
+  `UpdateMany` and, when the claim's modified count shows a partial win, re-reads which ids this node actually won before
+  enqueuing — prevents double-sends when two nodes race for the same orphaned envelopes. A claim that won all or none skips the
+  re-read.
 - **Incoming claim is one conditional update per envelope:** `TryClaimIncomingAsync(ownerId, envelopes)` updates one document per
   envelope. The filter is `_id` plus `OwnerId == AnyNode` plus `Status == Incoming`. A row counts as won only when
   `ModifiedCount == 1`, and only the won envelopes come back, with `OwnerId` set. One update per document takes no multi-document

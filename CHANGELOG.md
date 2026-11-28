@@ -41,6 +41,8 @@ The major version tracks Wolverine's major version.
 - **`IsHandledAsync` reports by status.** A row counts as handled only when its status is `Handled`.
 - **A late retry never revives a handled message.** Rescheduling a retry for an envelope that is already handled leaves the
   handled document unchanged.
+- **Outgoing recovery skips a needless read.** A claim that won all of its envelopes, or none, no longer re-reads which ids it won
+  (#327).
 
 ## [1.1.0] - 2026-09-18
 
