@@ -15,8 +15,8 @@ namespace Wolverine.MongoDB.Internals;
 
 /// <summary>
 /// MongoDB-backed implementation of <see cref="ISagaStoreDiagnostics"/>. Walks the Wolverine
-/// handler graph for every saga state type the <see cref="MongoDbPersistenceFrameProvider"/> can
-/// persist, then routes <c>ReadSaga</c> / <c>ListSagaInstances</c> calls through the configured
+/// handler graph for every saga chain the <see cref="MongoDbPersistenceFrameProvider"/> owns, then
+/// routes <c>ReadSaga</c> / <c>ListSagaInstances</c> calls through the configured
 /// database so monitoring tools (CritterWatch in particular) can surface saga state JSON without
 /// reaching into MongoDB directly. Mirrors <c>RavenDbSagaStoreDiagnostics</c>; MongoDB stores each
 /// saga type in its own <c>wolverine_saga_&lt;type&gt;</c> collection with a native <c>_id</c>
@@ -87,6 +87,9 @@ internal sealed class MongoDbSagaStoreDiagnostics : ISagaStoreDiagnostics
         if (!sagaIndex().TryGetValue(sagaTypeName, out var sagaType)) return null;
         if (identity is null) return null;
 
+        // Before the first saga message, the saga frames have not aligned the class map yet. Looking it up
+        // first would auto-map and freeze it without Wolverine's identity member.
+        MongoIdentityMapping.EnsureIdMember(sagaType);
         var idMemberMap = BsonClassMap.LookupClassMap(sagaType).IdMemberMap;
         if (idMemberMap is null) return null;
 
@@ -152,6 +155,8 @@ internal sealed class MongoDbSagaStoreDiagnostics : ISagaStoreDiagnostics
 
         var clamped = count <= 0 ? 0 : Math.Min(count, 1000);
         if (clamped == 0) return Array.Empty<SagaInstanceState>();
+
+        MongoIdentityMapping.EnsureIdMember(sagaType);
 
         var helper = typeof(MongoDbSagaStoreDiagnostics)
             .GetMethod(nameof(querySagasAsync), BindingFlags.Instance | BindingFlags.NonPublic)!
@@ -222,9 +227,9 @@ internal sealed class MongoDbSagaStoreDiagnostics : ISagaStoreDiagnostics
             null);
     }
 
-    // Locates the MongoDb-owned saga types via provider.CanPersist (same filter as RavenDb), indexed by
-    // both FullName (canonical) and Name (short, caller-friendly) so the aggregator routes on either
-    // form. Double-checked lock; built once on first diagnostic call.
+    // Locates the saga types whose chain this provider owns, indexed by both FullName (canonical) and Name
+    // (short, caller-friendly) so the aggregator routes on either form. Double-checked lock; built once on
+    // first diagnostic call.
     private Dictionary<string, Type> sagaIndex()
     {
         if (_sagaIndex is not null) return _sagaIndex;
@@ -233,9 +238,8 @@ internal sealed class MongoDbSagaStoreDiagnostics : ISagaStoreDiagnostics
             if (_sagaIndex is not null) return _sagaIndex;
 
             var index = new Dictionary<string, Type>(StringComparer.Ordinal);
-            var providers = _runtime.Options.CodeGeneration.PersistenceProviders();
-            var mongo = providers.OfType<MongoDbPersistenceFrameProvider>().FirstOrDefault();
-            if (mongo is null)
+            var rules = _runtime.Options.CodeGeneration;
+            if (!rules.PersistenceProviders().OfType<MongoDbPersistenceFrameProvider>().Any())
             {
                 _sagaIndex = index;
                 return index;
@@ -243,29 +247,25 @@ internal sealed class MongoDbSagaStoreDiagnostics : ISagaStoreDiagnostics
 
             var graph = handlerGraph();
             var container = readContainer(graph);
-            var sagaTypes = graph.Chains
-                .OfType<SagaChain>()
-                .Select(c => c.SagaType)
-                .Distinct();
 
-            foreach (var sagaType in sagaTypes)
+            foreach (var chain in graph.Chains.OfType<SagaChain>())
             {
-                bool canPersist;
+                // CanPersist answers true for every type (IsCatchAll), so it cannot tell a MongoDB saga from
+                // one a selective provider owns. Ask the question SagaChain asks when it generates the saga
+                // frames, as MongoDbCollectionNamePolicy does.
+                bool owned;
                 try
                 {
-                    // MongoDbPersistenceFrameProvider.CanPersist is container-agnostic (unconditional
-                    // true, Tier 1), so a null container here is harmless — the `!` only silences the
-                    // nullable-arg warning for the reflected accessor's may-be-null return.
-                    canPersist = mongo.CanPersist(sagaType, container!, out _);
+                    owned = rules.GetPersistenceProviders(chain, container!) is MongoDbPersistenceFrameProvider;
                 }
                 catch
                 {
-                    canPersist = false;
+                    owned = false;
                 }
 
-                if (!canPersist) continue;
-                index.TryAdd(sagaType.FullName!, sagaType);
-                index.TryAdd(sagaType.Name, sagaType);
+                if (!owned) continue;
+                index.TryAdd(chain.SagaType.FullName!, chain.SagaType);
+                index.TryAdd(chain.SagaType.Name, chain.SagaType);
             }
 
             _sagaIndex = index;
@@ -288,7 +288,7 @@ internal sealed class MongoDbSagaStoreDiagnostics : ISagaStoreDiagnostics
     }
 
     // Reflective accessor for the internal HandlerGraph.Container (an IServiceContainer). May be null if
-    // reflection fails; callers treat null defensively (CanPersist is container-agnostic here).
+    // reflection fails; sagaIndex then skips any chain whose ownership check cannot run without it.
     private static IServiceContainer? readContainer(HandlerGraph graph)
         => _containerAccessor?.GetValue(graph) as IServiceContainer;
 

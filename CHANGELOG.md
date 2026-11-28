@@ -41,6 +41,10 @@ The major version tracks Wolverine's major version.
 - **`IsHandledAsync` reports by status.** A row counts as handled only when its status is `Handled`.
 - **A late retry never revives a handled message.** Rescheduling a retry for an envelope that is already handled leaves the
   handled document unchanged.
+- **Saga diagnostics no longer break a saga or claim another store's sagas.** A diagnostics read before the first message of a saga
+  keyed on a member other than `Id` froze a class map with no id member, so every later message of that saga failed. Diagnostics now
+  aligns the identity member first. In a mixed-persistence host, diagnostics listed the sagas that another provider owns; it now lists
+  only the saga chains that the MongoDB provider owns (#320).
 
 ## [1.1.0] - 2026-09-18
 
