@@ -41,6 +41,8 @@ The major version tracks Wolverine's major version.
 - **`IsHandledAsync` reports by status.** A row counts as handled only when its status is `Handled`.
 - **A late retry never revives a handled message.** Rescheduling a retry for an envelope that is already handled leaves the
   handled document unchanged.
+- **The collection-name guard sees `[All]`, `[FirstOrDefault]` and `[Queryable]`.** A type that collides with another and is read only
+  through one of these attributes now fails host start, instead of failing on its first read inside a handler (#323).
 
 ## [1.1.0] - 2026-09-18
 
