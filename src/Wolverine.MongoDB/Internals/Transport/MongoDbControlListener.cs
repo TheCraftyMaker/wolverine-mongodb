@@ -14,6 +14,7 @@ internal class MongoDbControlListener : IListener
     private readonly CancellationTokenSource _cancellation;
     private readonly IReceiver _receiver;
     private readonly MongoDbControlTransport _transport;
+    private readonly ILogger<MongoDbControlListener> _logger;
     private readonly Task _receivingLoop;
     private int _disposed;
 
@@ -22,6 +23,7 @@ internal class MongoDbControlListener : IListener
     {
         _transport = transport;
         _receiver = receiver;
+        _logger = logger;
         _cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         Address = endpoint.Uri;
 
@@ -85,7 +87,10 @@ internal class MongoDbControlListener : IListener
         }
         catch (TimeoutException)
         {
-            // A poll that ignores cancellation for this long reads only its copied token, so disposing is safe.
+            // The loop reads only its copied token, so disposing the source below is still safe.
+            _logger.LogWarning(
+                "The MongoDB control queue poll for node {NodeId} did not observe cancellation within {Timeout}; " +
+                "continuing disposal.", _transport.Options.UniqueNodeId, StopTimeout);
         }
 
         _cancellation.Dispose();
