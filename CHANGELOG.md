@@ -41,6 +41,9 @@ The major version tracks Wolverine's major version.
 - **`IsHandledAsync` reports by status.** A row counts as handled only when its status is `Handled`.
 - **A late retry never revives a handled message.** Rescheduling a retry for an envelope that is already handled leaves the
   handled document unchanged.
+- **Node-record trimming reads one timestamp.** The retention pass read up to `NodeRecordRetention` full documents (10,000 by
+  default) to find the oldest record to keep; it now reads only that record's timestamp, and it honours the pass's cancellation
+  token (#329).
 
 ## [1.1.0] - 2026-09-18
 

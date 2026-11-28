@@ -62,6 +62,19 @@ public class node_record_pruning
     }
 
     [Fact]
+    public async Task a_retention_above_the_record_count_trims_nothing()
+    {
+        await _fixture.ClearAll();
+        var store = _fixture.BuildMessageStore();
+        var now = DateTimeOffset.UtcNow;
+        await store.Nodes.LogRecordsAsync(Enumerable.Range(0, 3).Select(i => record(i, now.AddSeconds(-10 + i))).ToArray());
+
+        await store.DeleteOldNodeRecordsAsync(4, Ct);
+
+        (await store.Nodes.FetchRecentRecordsAsync(100)).Count.ShouldBe(3);
+    }
+
+    [Fact]
     public async Task a_non_positive_retention_applies_only_the_age_bound()
     {
         await _fixture.ClearAll();
