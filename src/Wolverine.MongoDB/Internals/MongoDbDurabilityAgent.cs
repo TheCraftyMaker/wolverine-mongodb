@@ -47,50 +47,55 @@ public class MongoDbDurabilityAgent : IAgent
     {
         var recoveryStart = _settings.ScheduledJobFirstExecution.Add(new Random().Next(0, 1000).Milliseconds());
 
+        // The loops read this copy, never _combined itself: StopAsync disposes _combined once its bounded
+        // wait ends, and a loop still running past that wait would throw ObjectDisposedException on
+        // _combined.Token. A token stays readable after its source is disposed.
+        var token = _combined.Token;
+
         _recoveryTask = Task.Run(async () =>
         {
-            await Task.Delay(recoveryStart, _combined.Token);
+            await Task.Delay(recoveryStart, token);
             using var timer = new PeriodicTimer(_settings.ScheduledJobPollingTime);
 
-            while (!_combined.IsCancellationRequested)
+            while (!token.IsCancellationRequested)
             {
                 try
                 {
-                    await _parent.RecoverOrphanedIncomingAsync(_runtime, _combined.Token);
-                    await _parent.RecoverOrphanedOutgoingAsync(_runtime, _combined.Token);
-                    await _parent.ReplayDeadLettersAsync(_combined.Token);
+                    await _parent.RecoverOrphanedIncomingAsync(_runtime, token);
+                    await _parent.RecoverOrphanedOutgoingAsync(_runtime, token);
+                    await _parent.ReplayDeadLettersAsync(token);
                 }
-                catch (Exception e) when (!_combined.IsCancellationRequested)
+                catch (Exception e) when (!token.IsCancellationRequested)
                 {
                     _logger.LogError(e, "Recovery loop tick failed");
                 }
 
-                await timer.WaitForNextTickAsync(_combined.Token);
+                await timer.WaitForNextTickAsync(token);
             }
-        }, _combined.Token);
+        }, token);
 
         _scheduledJob = Task.Run(async () =>
         {
-            await Task.Delay(recoveryStart, _combined.Token);
+            await Task.Delay(recoveryStart, token);
             using var timer = new PeriodicTimer(_settings.ScheduledJobPollingTime);
 
-            while (!_combined.IsCancellationRequested)
+            while (!token.IsCancellationRequested)
             {
                 try
                 {
-                    await runScheduledJobs();
+                    await runScheduledJobs(token);
                 }
-                catch (Exception e) when (!_combined.IsCancellationRequested)
+                catch (Exception e) when (!token.IsCancellationRequested)
                 {
                     _logger.LogError(e, "Scheduled-job loop tick failed");
                 }
 
-                await timer.WaitForNextTickAsync(_combined.Token);
+                await timer.WaitForNextTickAsync(token);
             }
-        }, _combined.Token);
+        }, token);
 
-        startNodeRecordPruning();
-        startOrphanSweep(recoveryStart);
+        startNodeRecordPruning(token);
+        startOrphanSweep(recoveryStart, token);
     }
 
     /// <summary>
@@ -109,30 +114,30 @@ public class MongoDbDurabilityAgent : IAgent
             ? settings.NodeRecordPruningPeriod
             : TimeSpan.FromMinutes(1);
 
-    private void startNodeRecordPruning()
+    private void startNodeRecordPruning(CancellationToken token)
     {
         if (!PrunesNodeRecords) return;
 
         _nodeRecordPruning = Task.Run(async () =>
         {
-            await Task.Delay(PruningStartDelay(_settings), _combined.Token);
+            await Task.Delay(PruningStartDelay(_settings), token);
             using var timer = new PeriodicTimer(_settings.NodeRecordPruningPeriod);
 
-            while (!_combined.IsCancellationRequested)
+            while (!token.IsCancellationRequested)
             {
                 try
                 {
-                    await _parent.PruneNodeRecordsAsync(_settings, _combined.Token);
+                    await _parent.PruneNodeRecordsAsync(_settings, token);
                 }
-                catch (Exception e) when (!_combined.IsCancellationRequested)
+                catch (Exception e) when (!token.IsCancellationRequested)
                 {
                     // Housekeeping must never take the agent down.
                     _logger.LogError(e, "Node-record pruning pass failed");
                 }
 
-                await timer.WaitForNextTickAsync(_combined.Token);
+                await timer.WaitForNextTickAsync(token);
             }
-        }, _combined.Token);
+        }, token);
     }
 
     /// <summary>
@@ -148,41 +153,41 @@ public class MongoDbDurabilityAgent : IAgent
     /// at <see cref="DurabilitySettings.OrphanedMessageSweepPollingTime"/>, releasing in bounded batches.
     /// The two-tick confirmation is unchanged: "tick" now means one sweep.
     /// </summary>
-    private void startOrphanSweep(TimeSpan firstDelay)
+    private void startOrphanSweep(TimeSpan firstDelay, CancellationToken token)
     {
         if (!RunsOrphanSweep) return;
 
         _orphanSweep = Task.Run(async () =>
         {
-            await Task.Delay(firstDelay, _combined.Token);
+            await Task.Delay(firstDelay, token);
             using var timer = new PeriodicTimer(_settings.OrphanedMessageSweepPollingTime);
 
-            while (!_combined.IsCancellationRequested)
+            while (!token.IsCancellationRequested)
             {
                 try
                 {
-                    await _parent.ReleaseDeadNodeOwnershipAsync(_combined.Token);
+                    await _parent.ReleaseDeadNodeOwnershipAsync(token);
                 }
-                catch (Exception e) when (!_combined.IsCancellationRequested)
+                catch (Exception e) when (!token.IsCancellationRequested)
                 {
                     _logger.LogError(e, "Orphaned-message sweep failed");
                 }
 
-                await timer.WaitForNextTickAsync(_combined.Token);
+                await timer.WaitForNextTickAsync(token);
             }
-        }, _combined.Token);
+        }, token);
     }
 
-    private async Task runScheduledJobs()
+    private async Task runScheduledJobs(CancellationToken token)
     {
         try
         {
-            if (!await _parent.TryAttainScheduledJobLockAsync(_combined.Token))
+            if (!await _parent.TryAttainScheduledJobLockAsync(token))
             {
                 return;
             }
         }
-        catch (Exception e)
+        catch (Exception e) when (!token.IsCancellationRequested)
         {
             _logger.LogError(e, "Error trying to attain the scheduled job lock");
             return;
@@ -190,9 +195,9 @@ public class MongoDbDurabilityAgent : IAgent
 
         try
         {
-            await _parent.PublishDueScheduledMessagesAsync(_runtime, _combined.Token);
+            await _parent.PublishDueScheduledMessagesAsync(_runtime, token);
         }
-        catch (Exception e)
+        catch (Exception e) when (!token.IsCancellationRequested)
         {
             _logger.LogError(e, "Error while trying to process scheduled messages");
         }
@@ -257,8 +262,8 @@ public class MongoDbDurabilityAgent : IAgent
         }
         finally
         {
-            // Dispose the linked source before the source it links, and only after the loops
-            // have stopped touching _combined.Token / _combined.IsCancellationRequested.
+            // Dispose the linked source before the source it links. A loop that outlived the bounded wait
+            // reads only its copied token, which stays readable after the source is disposed.
             _combined.Dispose();
             _cancellation.Dispose();
             Status = AgentStatus.Stopped;

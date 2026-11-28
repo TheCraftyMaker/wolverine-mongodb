@@ -41,6 +41,8 @@ The major version tracks Wolverine's major version.
 - **`IsHandledAsync` reports by status.** A row counts as handled only when its status is `Handled`.
 - **A late retry never revives a handled message.** Rescheduling a retry for an envelope that is already handled leaves the
   handled document unchanged.
+- **Durability-agent shutdown is quiet.** A scheduled-job tick that stopping cancels no longer logs an error, and a loop that outlives
+  the bounded stop wait no longer throws `ObjectDisposedException` on the disposed cancellation source (#324).
 
 ## [1.1.0] - 2026-09-18
 
