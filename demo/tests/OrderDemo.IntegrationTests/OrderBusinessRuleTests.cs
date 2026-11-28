@@ -52,6 +52,27 @@ public class OrderBusinessRuleTests(OrdersFixture fixture)
             .WithMessage("*more than 10 items*");
     }
 
+    [Fact]
+    public async Task PlaceOrder_WithTwoLinesForOneProduct_ReservesBoth()
+    {
+        var db = OrdersFixture.CreateDatabaseName();
+        using var host = await fixture.CreateHostAsync(db);
+        var bus = host.Services.GetRequiredService<IMessageBus>();
+        var mongo = host.Services.GetRequiredService<IMongoDatabase>();
+
+        var productId = Guid.NewGuid();
+        await OrdersFixture.SeedProductAsync(mongo, productId, "Widget", stock: 10);
+
+        await bus.InvokeAsync(new PlaceOrderCommand(Guid.NewGuid(),
+            [new(productId, "Widget", 3, 10m), new(productId, "Widget", 4, 10m)]));
+
+        // The second line reads the stock inside the order's transaction, so it sees the first reservation
+        var product = await mongo.GetCollection<Product>("products")
+            .Find(Builders<Product>.Filter.Eq(p => p.Id, productId)).SingleAsync();
+        product.ReservedStock.Should().Be(7);
+        (product.AvailableStock - product.ReservedStock).Should().Be(3);
+    }
+
     // ── ShipOrder guards ─────────────────────────────────────────────────────
 
     [Fact]
