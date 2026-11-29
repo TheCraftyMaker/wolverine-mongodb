@@ -31,9 +31,6 @@ The major version tracks Wolverine's major version.
 - **Raised the `MongoDB.Driver` floor from 3.12.0 to 3.14.1.** Driver releases 3.13.0 through 3.14.1 fix several CVEs.
   In 3.14.1, `MongoUrl.ToString()`, `MongoServerAddress.ToString()` and `MongoCredential.ToString()` return redacted
   values, so code that builds a connection string from them has to build it another way.
-- **Two unused outbox indexes are no longer created.** No query uses the `wolverine_outgoing_envelopes` indexes on `destination`
-  alone or on `deliverBy`, and each added a write to every outbox insert and delete. Existing deployments keep them until they are
-  dropped by hand (`dropIndex("destination_1")`, `dropIndex("deliverBy_1")`) (#330).
 
 ### Fixed
 - **Inbox recovery claims each row atomically.** Competing recovery passes claim incoming envelopes with one conditional update per
