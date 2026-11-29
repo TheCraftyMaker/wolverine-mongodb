@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using System.Reflection;
 using JasperFx;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using MongoDB.Driver;
 using Shouldly;
 using Wolverine.MongoDB.Internals;
@@ -101,5 +103,55 @@ public class durability_agent_shutdown
         await agent.StopAsync(CancellationToken.None);
 
         agent.Status.ShouldBe(AgentStatus.Stopped);
+    }
+
+    /// <summary>
+    /// A scheduled-job tick that stopping cancels is shutdown, not a failure. The tick runs after the agent's own
+    /// cancellation has fired, so the lock attempt observes a cancelled token at once.
+    /// </summary>
+    [Fact]
+    public async Task a_scheduled_job_tick_cancelled_by_shutdown_logs_no_error()
+    {
+        await _fixture.ClearAll();
+        var errors = new ConcurrentQueue<string>();
+        using var host = await Host.CreateDefaultBuilder()
+            .ConfigureLogging(logging => logging.AddProvider(new ErrorCapture(errors)))
+            .UseWolverine(opts =>
+            {
+                opts.Durability.Mode = DurabilityMode.Solo;
+                opts.Services.AddSingleton<IMongoClient>(_fixture.Client);
+                opts.UseMongoDbPersistence(AppFixture.DatabaseName);
+            }).StartAsync(TestContext.Current.CancellationToken);
+
+        var agent = new MongoDbDurabilityAgent(host.GetRuntime(), _fixture.BuildMessageStore());
+        var cancellation = PrivateCancellationSource(agent);
+        await cancellation.CancelAsync();
+
+        var tick = (Task)typeof(MongoDbDurabilityAgent)
+            .GetMethod("runScheduledJobs", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(agent, [cancellation.Token])!;
+
+        // The cancellation reaches the loop that runs the tick, which then ends like the other durability loops.
+        await Should.ThrowAsync<OperationCanceledException>(() => tick);
+
+        errors.Where(x => x.StartsWith(typeof(MongoDbDurabilityAgent).FullName!)).ShouldBeEmpty();
+    }
+
+    private sealed class ErrorCapture(ConcurrentQueue<string> errors) : ILoggerProvider
+    {
+        public ILogger CreateLogger(string categoryName) => new Logger(categoryName, errors);
+        public void Dispose() { }
+
+        private sealed class Logger(string category, ConcurrentQueue<string> errors) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Error;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+                Func<TState, Exception?, string> formatter)
+            {
+                if (logLevel >= LogLevel.Error) errors.Enqueue($"{category}: {formatter(state, exception)}");
+            }
+        }
     }
 }
