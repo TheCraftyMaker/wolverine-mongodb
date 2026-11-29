@@ -493,6 +493,11 @@ there is no post-publish auto-bump PR.
 
 Day-to-day, add notes under `## [Unreleased]` in `CHANGELOG.md` as you merge work.
 
+**Work that lands as several PRs** (for example one PR per issue) keeps every Markdown change out of the fix PRs: `CHANGELOG.md`,
+`CLAUDE.md`, `FOLLOWUPS.md`, `README.md` and `demo/CLAUDE.md`. Collect those changes in one separate docs PR that names the fix PRs
+and merges after them. The fix PRs then change only code, tests and workflows, so they share no file that every PR edits, and they
+merge in any order without conflicts.
+
 ⚠️ **Always tag a commit on main** — the workflow runs from the tagged commit, so
 that commit must contain the latest workflow file and the matching CHANGELOG section.
 
