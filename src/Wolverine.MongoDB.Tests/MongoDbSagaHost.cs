@@ -5,6 +5,7 @@ using Microsoft.Extensions.Hosting;
 using MongoDB.Driver;
 using Wolverine.ComplianceTests.Sagas;
 using Wolverine.MongoDB.Internals;
+using Wolverine.Persistence.Sagas;
 using Wolverine.Runtime.Handlers;
 
 namespace Wolverine.MongoDB.Tests;
@@ -64,11 +65,14 @@ public class MongoDbSagaHost : ISagaHost
 
         // The first Roslyn compile in a test process takes seconds, and a later one takes milliseconds. The compliance
         // facts wait 5 seconds for each message, and on a busy CI runner the first compile can use up that wait. So
-        // the first host compiles one handler here, before the first fact sends a message.
+        // the first host compiles one handler here, before the first fact sends a message. It compiles a handler of the
+        // saga under test: the host also discovers the other handlers in this assembly, and some of them compile only
+        // with the setup of their own test.
         if (Interlocked.Exchange(ref _compilerWarmed, 1) == 0)
         {
             var graph = host.Services.GetRequiredService<HandlerGraph>();
-            graph.HandlerFor(graph.Chains.First().MessageType);
+            var sagaChain = graph.Chains.OfType<SagaChain>().First(x => x.SagaType == typeof(TSaga));
+            graph.HandlerFor(sagaChain.MessageType);
         }
 
         return host;
