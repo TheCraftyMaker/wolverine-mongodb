@@ -15,9 +15,20 @@ public class MongoDbPersistenceOptions
     /// taken over by another node. Wolverine's leadership health checks renew the
     /// lease well within this window. Lower values speed up leader failover at the
     /// cost of more lock churn; clocks across nodes must be synchronized to well
-    /// within this duration. Default: 1 minute.
+    /// within this duration. Default: 1 minute. Must be positive: a lease of zero or less never counts as
+    /// held, so no node would ever lead.
     /// </summary>
-    public TimeSpan LockLeaseDuration { get; set; } = TimeSpan.FromMinutes(1);
+    public TimeSpan LockLeaseDuration
+    {
+        get => _lockLeaseDuration;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(value, TimeSpan.Zero);
+            _lockLeaseDuration = value;
+        }
+    }
+
+    private TimeSpan _lockLeaseDuration = TimeSpan.FromMinutes(1);
 
     /// <summary>
     /// The explicit per-type collection mappings configured on this options instance, read back by
