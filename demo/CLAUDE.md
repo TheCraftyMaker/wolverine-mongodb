@@ -92,7 +92,10 @@ public static async Task<AppEvent> Handle(Command cmd, IClientSessionHandle sess
 }
 ```
 
-Repositories accept `IClientSessionHandle` on all mutating methods. Read methods don't need it.
+Repositories accept `IClientSessionHandle` on all mutating methods, and on any read whose result the same
+transaction then writes back (`IInventoryRepository.FindByIdAsync`): a read off the session misses the
+transaction's own earlier writes, so a second order line for the same product would overwrite the first
+reservation. Reads that only feed a response don't need it.
 
 **Alternative — `MongoDbUnitOfWork`:** for handlers that write directly to collections without
 a repository layer, `RecordOrderAuditHandler.cs` accepts `MongoDbUnitOfWork` as a handler
