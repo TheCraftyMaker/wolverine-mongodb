@@ -41,8 +41,6 @@ The major version tracks Wolverine's major version.
 - **`IsHandledAsync` reports by status.** A row counts as handled only when its status is `Handled`.
 - **A late retry never revives a handled message.** Rescheduling a retry for an envelope that is already handled leaves the
   handled document unchanged.
-- **A dead-letter query with a page size of zero or less reads every match.** A negative page size returned a single batch of
-  that many letters on page 1 and threw on later pages (#328).
 
 ## [1.1.0] - 2026-09-18
 
