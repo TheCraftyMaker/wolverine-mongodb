@@ -5,6 +5,7 @@ using Microsoft.Extensions.Hosting;
 using MongoDB.Driver;
 using Wolverine.ComplianceTests.Sagas;
 using Wolverine.MongoDB.Internals;
+using Wolverine.Runtime.Handlers;
 
 namespace Wolverine.MongoDB.Tests;
 
@@ -18,6 +19,9 @@ public class MongoDbSagaHost : ISagaHost
 {
     private readonly AppFixture _fixture;
 
+    // Set once the first host in this test process has compiled a handler.
+    private static int _compilerWarmed;
+
     public MongoDbSagaHost()
     {
         _fixture = new AppFixture();
@@ -30,7 +34,7 @@ public class MongoDbSagaHost : ISagaHost
         // collections too) before each host build to keep facts independent.
         await _fixture.ClearAll();
 
-        return await Host.CreateDefaultBuilder()
+        var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
                 opts.Durability.Mode = DurabilityMode.Solo;
@@ -57,6 +61,17 @@ public class MongoDbSagaHost : ISagaHost
                 opts.Services.AddSingleton<IMongoClient>(_fixture.Client);
                 opts.UseMongoDbPersistence(AppFixture.DatabaseName);
             }).StartAsync();
+
+        // The first Roslyn compile in a test process takes seconds, and a later one takes milliseconds. The compliance
+        // facts wait 5 seconds for each message, and on a busy CI runner the first compile can use up that wait. So
+        // the first host compiles one handler here, before the first fact sends a message.
+        if (Interlocked.Exchange(ref _compilerWarmed, 1) == 0)
+        {
+            var graph = host.Services.GetRequiredService<HandlerGraph>();
+            graph.HandlerFor(graph.Chains.First().MessageType);
+        }
+
+        return host;
     }
 
     public Task<T?> LoadState<T>(Guid id) where T : Saga => LoadById<T, Guid>(id);
