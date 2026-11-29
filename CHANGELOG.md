@@ -41,9 +41,6 @@ The major version tracks Wolverine's major version.
 - **`IsHandledAsync` reports by status.** A row counts as handled only when its status is `Handled`.
 - **A late retry never revives a handled message.** Rescheduling a retry for an envelope that is already handled leaves the
   handled document unchanged.
-- **A deduplication claim reaped mid-attempt is no longer refused.** The claim is one conditional upsert. Before, a claim that the
-  TTL monitor, the reaper or a release deleted between the duplicate-key insert and the takeover made the attempt return `false`, so
-  a valid message was dropped as a duplicate (#319).
 
 ## [1.1.0] - 2026-09-18
 
