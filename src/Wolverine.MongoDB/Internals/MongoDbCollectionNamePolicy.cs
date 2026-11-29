@@ -75,8 +75,8 @@ internal sealed class MongoDbCollectionNamePolicy : IHandlerPolicy
     }
 
     /// <summary>
-    /// The types Wolverine will ask this provider to persist for one chain, mirroring exactly the three
-    /// shapes core keys on and nothing else:
+    /// The types Wolverine will ask this provider to persist or read for one chain, mirroring exactly the
+    /// four shapes core keys on and nothing else:
     /// <list type="number">
     /// <item><description>a return value closing <c>IStorageAction&lt;T&gt;</c> — <c>Insert&lt;T&gt;</c>,
     /// <c>Update&lt;T&gt;</c>, <c>Store&lt;T&gt;</c>, <c>Delete&lt;T&gt;</c>, <c>Nothing&lt;T&gt;</c>, or the
@@ -85,7 +85,10 @@ internal sealed class MongoDbCollectionNamePolicy : IHandlerPolicy
     /// <c>List&lt;IStorageAction&lt;T&gt;&gt;</c> and does <i>not</i> itself close
     /// <c>IStorageAction&lt;&gt;</c>, so shape 1 misses it;</description></item>
     /// <item><description>a handler parameter carrying <c>[Entity]</c>
-    /// (<c>EntityAttribute.Modify</c>).</description></item>
+    /// (<c>EntityAttribute.Modify</c>);</description></item>
+    /// <item><description>a handler parameter carrying <c>[All]</c> (<c>IReadOnlyList&lt;T&gt;</c>),
+    /// <c>[FirstOrDefault]</c> (<c>T</c>) or <c>[Queryable]</c> (<c>IQueryable&lt;T&gt;</c>). These derive
+    /// from <c>WolverineParameterAttribute</c>, not <c>EntityAttribute</c>, so shape 3 misses them.</description></item>
     /// </list>
     /// A shape this walk misses degrades to the claim the runtime collection accessors take, never to
     /// silence.
@@ -106,12 +109,32 @@ internal sealed class MongoDbCollectionNamePolicy : IHandlerPolicy
 
             foreach (var parameter in call.Method.GetParameters())
             {
-                if (parameter.GetCustomAttributes(true).OfType<EntityAttribute>().Any())
+                var attributes = parameter.GetCustomAttributes(true);
+                if (attributes.OfType<EntityAttribute>().Any())
                 {
                     yield return parameter.ParameterType;
                 }
+                else if (attributes.Any(x => x is AllAttribute or FirstOrDefaultAttribute or QueryableAttribute))
+                {
+                    yield return queriedType(parameter.ParameterType);
+                }
             }
         }
+    }
+
+    // The element type of an [All] list or a [Queryable], and the parameter type itself for [FirstOrDefault].
+    private static Type queriedType(Type parameterType)
+    {
+        if (parameterType.IsGenericType)
+        {
+            var definition = parameterType.GetGenericTypeDefinition();
+            if (definition == typeof(IReadOnlyList<>) || definition == typeof(IQueryable<>))
+            {
+                return parameterType.GetGenericArguments()[0];
+            }
+        }
+
+        return parameterType;
     }
 
     [UnconditionalSuppressMessage("Trimming", "IL2070",

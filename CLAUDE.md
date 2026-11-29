@@ -216,7 +216,10 @@ coercion, unlike Cosmos/RavenDb).
     `add_assignment_moves_the_row_to_the_new_node` (`NodePersistenceCompliance.cs:254-265`) needs the unconditional one to stay
     unconditional.
 - **`LoadOutgoingAsync` is owner-scoped and batch-limited:** only envelopes with `OwnerId == 0` (globally-owned / unclaimed) are returned, capped at `Durability.RecoveryBatchSize`. Envelopes owned by a live node are in-flight and must never be handed to recovery.
-- **CAS-guarded outgoing recovery:** `RecoverOrphanedOutgoingAsync` uses a filter guard (`OwnerId == AnyNode`) on the claim `UpdateMany` and re-reads which ids this node actually won before enqueuing — prevents double-sends when two nodes race for the same orphaned envelopes.
+- **CAS-guarded outgoing recovery:** `RecoverOrphanedOutgoingAsync` uses a filter guard (`OwnerId == AnyNode`) on the claim
+  `UpdateMany` and, when the claim's modified count shows a partial win, re-reads which ids this node actually won before
+  enqueuing — prevents double-sends when two nodes race for the same orphaned envelopes. A claim that won all or none skips the
+  re-read.
 - **Incoming claim is one conditional update per envelope:** `TryClaimIncomingAsync(ownerId, envelopes)` updates one document per
   envelope. The filter is `_id` plus `OwnerId == AnyNode` plus `Status == Incoming`. A row counts as won only when
   `ModifiedCount == 1`, and only the won envelopes come back, with `OwnerId` set. One update per document takes no multi-document
@@ -280,7 +283,9 @@ coercion, unlike Cosmos/RavenDb).
   every saga/entity frame constructor **and** at runtime from the `MongoSagaOperations`/`MongoEntityOperations` collection accessors — the
   runtime leg is required because `TypeLoadMode.Static` never constructs frames (`HandlerChain.cs:333-359` attaches pre-generated types
   without calling `AssembleTypes`). This is **not** the process-global serializer/convention mutation the library forswears: no
-  serializer, no convention, no convention pack, and no behavior change for any type Wolverine does not persist.
+  serializer, no convention, no convention pack, and no behavior change for any type Wolverine does not persist. When Wolverine's
+  convention names no member, `ResolveIdMember` takes the member the driver already maps as `_id` (`[BsonId]` on a member with a name
+  of its own, or an application class map).
 - **Saga types are rejected on the generic storage-action paths (LD4, F7):** a non-saga handler returning `Delete<TSaga>` or
   `IStorageAction<TSaga>` throws `InvalidOperationException` at codegen (host build — the guards sit in `DetermineDeleteFrame(Variable,
   …)` and `DetermineStorageActionFrame`, which Wolverine reaches eagerly from `HandlerGraph.Compile` → `SideEffectPolicy`). Nothing
@@ -358,7 +363,12 @@ coercion, unlike Cosmos/RavenDb).
   21.
 - **Pre-1.0 hardening backlog — four dated document/defer decisions (T4.6, 2026-07-05):** no behavior changed; each is tracked in `FOLLOWUPS.md` with rationale and an extension point if revisited.
   - **Node-number reuse:** the node-number counter (`MongoDbMessageStore.NodeAgents.cs:16-20`) is a pure monotonic increment that never reuses a freed slot. Acceptable — node numbers are short-lived coordination identifiers, not long-lived keys. If revisited post-1.0: track the lowest free slot instead of redesigning allocation. ⚠️ **Monotonicity is now load-bearing:** the two-tick dead-node ownership release (see the dead-node bullet above) relies on "a number issued after the previous tick cannot appear in the previous tick's dead set". Reusing freed slots would invalidate step 4 of that soundness argument — re-derive it (step 3's read-ordering argument survives alone, but the total-interval guarantee does not) before changing allocation.
-  - **Index migration (post-1.0, document/defer — see `FOLLOWUPS.md`):** the hardening pass added compound indexes (`MongoDbMessageStore.Admin.cs:18-64`) but `EnsureIndexesAsync` only creates indexes (plus the one-off dead-letter `envelopeId` backfill), never drops superseded single-field ones from deployments created before that pass. Harmless (old indexes stay valid, just suboptimal); a `RebuildAsync` (which recreates all indexes from scratch) is an acceptable manual remedy **only where losing data is acceptable** — it clears every system collection first. Add an explicit `Admin.MigrateAsync()` drop step only if a concrete need arises.
+  - **Index migration (post-1.0, document/defer — see `FOLLOWUPS.md`):** the hardening pass added compound indexes
+    (`MongoDbMessageStore.Admin.cs:18-64`), and the outgoing `destination`/`deliverBy` single-field indexes are no longer created
+    because no query uses them. `EnsureIndexesAsync` only creates indexes (plus the one-off dead-letter `envelopeId` backfill), so
+    deployments created earlier keep the superseded ones. Harmless (old indexes stay valid); the remedy is a manual `dropIndex`.
+    `RebuildAsync` does not drop them: `ClearAllAsync` empties the system collections with `DeleteMany`, which keeps indexes.
+    Add an explicit `Admin.MigrateAsync()` drop step only if a concrete need arises.
   - **Lease fencing token (epoch):** the lock document (`MongoDbMessageStore.Locking.cs`) has no fencing token; not needed for store-only leader work since the 75%-lease margin already mitigates the internal stale-leadership window. Track as a future hardening item only if leader-scoped **external** side effects (writes outside this store needing stale-epoch rejection) become common.
   - **Saga-specific indexes:** saga collections (`wolverine_saga_*`) have only the implicit `_id` index; the current access pattern (load/insert/update/delete by `_id`) doesn't need more. `EnsureIndexesAsync`/`RebuildAsync` (`MongoDbMessageStore.Admin.cs`) is the extension point when a concrete query pattern (e.g. filtering by status) demands secondary indexes.
 
@@ -391,6 +401,8 @@ coercion, unlike Cosmos/RavenDb).
 - **`[All]`/`[FirstOrDefault]`/`[Queryable]` are plain reads of the type's collection** (`EntityQueryFrames.cs`), resolving the session non-forcingly like `LoadEntityFrame`; a `Saga` type reads `wolverine_saga_*` (reads carry no version guard, so this is safe where LD4 rejects saga *writes*).
   Under `AutoApplyTransactions`, core gives a chain whose only store access is an `[All]` or `[Entity]` read a transaction
   (GH-4717). `[NonTransactional]` opts out, and only then does the read run session-less.
+  These reads never filter on `_id`, so they align through `MongoIdentityMapping.EnsureIdMemberIfAny`, which accepts a type with
+  no identity member (a singleton settings document, read with `[BsonIgnoreExtraElements]`).
 - **Logical deduplication: sessionless claim, core-owned release.** Core inserts the claim frame at `Middleware[0]`, before the
   session exists, so the claim is an `_id`-unique insert of its own and a duplicate key never aborts a handler transaction. Core
   owns the release: `ReleaseDeduplicationIdOnFailureFrame` (GH-4180) calls `IMessageDeduplicator.ReleaseAsync` once, after the
@@ -401,7 +413,9 @@ coercion, unlike Cosmos/RavenDb).
     `TryClaimAsync(id, envelopeId, expires)` stores the envelope id in an optional `envelopeId` element. The envelope that holds a
     claim can take it over again, so an envelope recovered after its node died is not refused as a duplicate of its own stranded
     claim. Another envelope, or a claim stored without an envelope id, is still refused. Anyone can take over a claim whose stored
-    `expires` has passed. Both takeovers are one `findAndModify`, so two late-comers cannot both win.
+    `expires` has passed. A claim is one conditional upsert on `_id`: it inserts a missing claim, takes over a takeable one, and
+    collides on `_id` against a held one. Two late-comers cannot both win, and a claim the reaper deletes mid-attempt is not
+    refused.
   - **Claim lookup.** `IDeduplicationClaimLookup.IsClaimedAsync` counts a claim only while its `expires` lies in the future. An
     expired claim is reported as not held, and a claim attempt would take it over, so the two answers agree.
   - **Both modes, one store.** `CompareByHash` and `CompareByString` both select this store. The modes exist so that an RDBMS
@@ -478,6 +492,11 @@ is bumped in the gate-2 PR *before* tagging, so the tagged commit already matche
 there is no post-publish auto-bump PR.
 
 Day-to-day, add notes under `## [Unreleased]` in `CHANGELOG.md` as you merge work.
+
+**Work that lands as several PRs** (for example one PR per issue) keeps every Markdown change out of the fix PRs: `CHANGELOG.md`,
+`CLAUDE.md`, `FOLLOWUPS.md`, `README.md` and `demo/CLAUDE.md`. Collect those changes in one separate docs PR that names the fix PRs
+and merges after them. The fix PRs then change only code, tests and workflows, so they share no file that every PR edits, and they
+merge in any order without conflicts.
 
 ⚠️ **Always tag a commit on main** — the workflow runs from the tagged commit, so
 that commit must contain the latest workflow file and the matching CHANGELOG section.

@@ -90,6 +90,28 @@ namespace Wolverine.MongoDB.Tests
             text.ShouldContain("MapEntityCollection");
         }
 
+        /// <summary>
+        /// The whole-collection read attributes derive from <c>WolverineParameterAttribute</c>, not
+        /// <c>EntityAttribute</c>, so a type that one handler only reads through them still claims its
+        /// collection when the host starts, rather than on the first read inside a handler.
+        /// </summary>
+        [Theory]
+        [InlineData(typeof(CollisionBeta.BetaManifestAllReader), "all")]
+        [InlineData(typeof(CollisionBeta.BetaManifestFirstReader), "first")]
+        [InlineData(typeof(CollisionBeta.BetaManifestQueryableReader), "queryable")]
+        public async Task an_entity_read_only_through_a_query_attribute_still_fails_host_start(Type reader, string suffix)
+        {
+            var database = "collision_guard_query_" + suffix;
+            using var host = BuildHost(database, configure: null, typeof(CollisionAlpha.AlphaManifestHandler), reader);
+
+            var ex = await Should.ThrowAsync<Exception>(() => host.StartAsync());
+            var text = ex.ToString();
+
+            text.ShouldContain("Wolverine.MongoDB.Tests.CollisionAlpha.Manifest");
+            text.ShouldContain("Wolverine.MongoDB.Tests.CollisionBeta.Manifest");
+            text.ShouldContain("MapEntityCollection");
+        }
+
         // ── two saga types, one collection ────────────────────────────────────────────
 
         /// <summary>
@@ -329,6 +351,29 @@ namespace Wolverine.MongoDB.Tests.CollisionBeta
     {
         public static Store<Manifest> Handle(RecordBetaManifest msg)
             => Storage.Store(new Manifest { Id = msg.Id, Amount = msg.Amount });
+    }
+
+    public record CountBetaManifests;
+    public record FindBetaManifest;
+    public record QueryBetaManifests;
+
+    // Deliberately colliding — see the CollisionAlpha note. Each reads Manifest only through one query attribute.
+    [WolverineIgnore]
+    public static class BetaManifestAllReader
+    {
+        public static void Handle(CountBetaManifests msg, [All] IReadOnlyList<Manifest> manifests) { }
+    }
+
+    [WolverineIgnore]
+    public static class BetaManifestFirstReader
+    {
+        public static void Handle(FindBetaManifest msg, [FirstOrDefault] Manifest? manifest) { }
+    }
+
+    [WolverineIgnore]
+    public static class BetaManifestQueryableReader
+    {
+        public static void Handle(QueryBetaManifests msg, [Queryable] IQueryable<Manifest> manifests) { }
     }
 
     /// <summary>Saga whose simple name collides with <c>CollisionAlpha.DispatchSaga</c>.</summary>

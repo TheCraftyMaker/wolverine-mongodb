@@ -63,8 +63,15 @@ public partial class MongoDbMessageStore
 
     public async Task ReleaseLeadershipLockAsync()
     {
-        await ReleaseAsync(MongoConstants.LeaderLockId);
-        _leaderLock = null;
+        try
+        {
+            await ReleaseAsync(MongoConstants.LeaderLockId);
+        }
+        finally
+        {
+            // Stepping down holds even when the delete fails: the lease document then expires on its own.
+            _leaderLock = null;
+        }
     }
 
     internal Task<bool> TryAttainScheduledJobLockAsync(CancellationToken token)

@@ -201,13 +201,15 @@ Promote to GitHub issues before the first public release.
 
 - **Index migration — decision (T4.6, 2026-07-05; re-affirmed post-1.0 2026-07-10: document/defer).**
   The hardening pass replaced single-field `executionTime` and outgoing `ownerId` indexes with
-  compound alternatives (`MongoDbMessageStore.Admin.cs:18-64`). Deployments created before that
-  pass keep the old single-field indexes in place — MongoDB does not drop superseded indexes
+  compound alternatives (`MongoDbMessageStore.Admin.cs:18-64`), and the outgoing `destination` and
+  `deliverBy` single-field indexes are no longer created, because no query uses them (#330).
+  Deployments created earlier keep these indexes in place — MongoDB does not drop superseded indexes
   automatically, and `EnsureIndexesAsync` only creates, never drops. **Decision: harmless,
-  deferred.** The old indexes remain valid (just suboptimal for the new query patterns) and impose
-  no correctness issue; a `RebuildAsync` (which recreates all indexes from scratch) is an
-  acceptable manual remedy if desired — but note it is destructive: it calls `ClearAllAsync` first,
-  deleting every inbox, outbox, dead-letter and node document and dropping every saga collection.
+  deferred.** The old indexes remain valid and impose no correctness issue; the unused outgoing ones
+  only add a write to every outbox insert and delete. The remedy is a manual drop, for example
+  `db.wolverine_outgoing_envelopes.dropIndex("destination_1")` and `dropIndex("deliverBy_1")`.
+  `RebuildAsync` is not a remedy: `ClearAllAsync` empties the system collections with `DeleteMany`,
+  which keeps their indexes, and it deletes every inbox, outbox, dead-letter and node document.
   This was originally framed as a "before 1.0" checkpoint —
   the package shipped [1.0.0] on 2026-07-06 with no migration step added, so this is now a
   standing post-1.0 decision, not a lapsed pre-1.0 TODO. **If revisited:** add an explicit
