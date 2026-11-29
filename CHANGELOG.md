@@ -41,9 +41,6 @@ The major version tracks Wolverine's major version.
 - **`IsHandledAsync` reports by status.** A row counts as handled only when its status is `Handled`.
 - **A late retry never revives a handled message.** Rescheduling a retry for an envelope that is already handled leaves the
   handled document unchanged.
-- **Control listener cleanup.** Each received control message is deleted once, by the batch delete after the poll, instead of a
-  second time from `CompleteAsync`. Disposing the listener waits (bounded) for its poll loop and releases its linked cancellation
-  source. `TryGetEndpoint` returns `null` for a `mongocontrol` URI whose host is not a node id instead of throwing (#325).
 
 ## [1.1.0] - 2026-09-18
 
