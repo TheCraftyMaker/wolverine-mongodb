@@ -104,11 +104,15 @@ public partial class MongoDbMessageStore : IDeadLetters
         var filter = DlqFilter(query);
         var total = (int)await DeadLetterDocs.CountDocumentsAsync(filter, cancellationToken: token);
 
-        var docs = await DeadLetterDocs.Find(filter)
-            .Sort(DlqOrder)
-            .Skip((query.PageNumber - 1) * query.PageSize)
-            .Limit(query.PageSize)
-            .ToListAsync(token);
+        // A page size of zero or less reads every match, as QueryByHeadersAsync and the scheduled-message query
+        // do. A negative Limit would instead mean a single batch of that many, and a negative Skip throws.
+        var find = DeadLetterDocs.Find(filter).Sort(DlqOrder);
+        if (query.PageSize > 0)
+        {
+            find = find.Skip((query.PageNumber - 1) * query.PageSize).Limit(query.PageSize);
+        }
+
+        var docs = await find.ToListAsync(token);
 
         return new DeadLetterEnvelopeResults
         {
@@ -129,7 +133,7 @@ public partial class MongoDbMessageStore : IDeadLetters
     private async Task<DeadLetterEnvelopeResults> QueryByHeadersAsync(DeadLetterEnvelopeQuery query,
         CancellationToken token)
     {
-        // A page size of zero or less reads every match, as Limit(0) does on the unfiltered path
+        // A page size of zero or less reads every match, as on the unfiltered path
         var pageSize = query.PageSize > 0 ? query.PageSize : int.MaxValue;
         var skip = query.PageSize > 0 ? (query.PageNumber - 1) * query.PageSize : 0;
         var page = new List<DeadLetterEnvelope>();
