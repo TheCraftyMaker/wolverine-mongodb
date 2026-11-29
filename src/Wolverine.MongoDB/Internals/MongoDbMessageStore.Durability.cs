@@ -398,22 +398,33 @@ public partial class MongoDbMessageStore
             // claimed one of these ids between our load and this write keeps it.
             var nodeNumber = runtime.DurabilitySettings.AssignedNodeNumber;
             var ids = good.Select(e => e.Id).ToList();
-            await Outgoing.UpdateManyAsync(
+            var claim = await Outgoing.UpdateManyAsync(
                 Builders<OutgoingMessage>.Filter.And(
                     Builders<OutgoingMessage>.Filter.In(x => x.Id, ids),
                     Builders<OutgoingMessage>.Filter.Eq(x => x.OwnerId, MongoConstants.AnyNode)),
                 Builders<OutgoingMessage>.Update.Set(x => x.OwnerId, nodeNumber),
                 cancellationToken: token);
 
-            // Re-read which ids this node actually won and enqueue exactly those.
-            var claimedIds = (await Outgoing.Distinct(x => x.Id,
-                    Builders<OutgoingMessage>.Filter.And(
-                        Builders<OutgoingMessage>.Filter.In(x => x.Id, ids),
-                        Builders<OutgoingMessage>.Filter.Eq(x => x.OwnerId, nodeNumber)),
-                    cancellationToken: token).ToListAsync(token))
-                .ToHashSet();
+            // Every matched document changes owner, so the modified count is the number this node won. All or none
+            // needs no re-read; only a partial win has to ask which ids are now this node's.
+            if (claim.ModifiedCount == 0)
+            {
+                continue;
+            }
 
-            foreach (var envelope in good.Where(e => claimedIds.Contains(e.Id)))
+            var won = good;
+            if (claim.ModifiedCount < ids.Count)
+            {
+                var claimedIds = (await Outgoing.Distinct(x => x.Id,
+                        Builders<OutgoingMessage>.Filter.And(
+                            Builders<OutgoingMessage>.Filter.In(x => x.Id, ids),
+                            Builders<OutgoingMessage>.Filter.Eq(x => x.OwnerId, nodeNumber)),
+                        cancellationToken: token).ToListAsync(token))
+                    .ToHashSet();
+                won = good.Where(e => claimedIds.Contains(e.Id)).ToArray();
+            }
+
+            foreach (var envelope in won)
             {
                 await sendingAgent.EnqueueOutgoingAsync(envelope);
             }

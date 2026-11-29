@@ -26,8 +26,9 @@ internal abstract class MongoEntityQueryFrame : AsyncFrame
     protected MongoEntityQueryFrame(Type elementType)
     {
         // Codegen-time class-map alignment, same reason as every other entity frame: the collection
-        // name and _id member are resolved for this type before any document is read.
-        MongoIdentityMapping.EnsureIdMember(elementType);
+        // name and _id member are resolved for this type before any document is read. These reads never
+        // filter on _id, so a type with no identity member is allowed.
+        MongoIdentityMapping.EnsureIdMemberIfAny(elementType);
         ElementType = elementType;
     }
 
@@ -111,7 +112,7 @@ internal class MongoQueryableFrame : SyncFrame
         Justification = "MakeGenericType closes IQueryable<> over the element type at CODEGEN time only; AOT consumers run pre-generated code in TypeLoadMode.Static.")]
     public MongoQueryableFrame(Type elementType)
     {
-        MongoIdentityMapping.EnsureIdMember(elementType);
+        MongoIdentityMapping.EnsureIdMemberIfAny(elementType);
         _elementType = elementType;
         Result = new Variable(typeof(IQueryable<>).MakeGenericType(elementType), $"queryable_{elementType.Name}", this);
     }

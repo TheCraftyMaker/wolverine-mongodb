@@ -1,3 +1,4 @@
+using System.Reflection;
 using MongoDB.Driver;
 using Shouldly;
 using Wolverine.MongoDB.Internals;
@@ -48,5 +49,41 @@ public class leader_lease
         // as lost so the node stops acting as leader before takeover is possible.
         await Task.Delay(TimeSpan.FromMilliseconds(1700), TestContext.Current.CancellationToken);
         node.HasLeadershipLock().ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// Releasing leadership is stepping down. A release whose delete fails (the lease document then expires on its
+    /// own) must not leave the node reporting that it still leads.
+    /// </summary>
+    [Fact]
+    public async Task a_failed_release_still_clears_the_local_leadership_claim()
+    {
+        var unreachable = new MongoClient(new MongoClientSettings
+        {
+            Server = new MongoServerAddress("127.0.0.1", 1),
+            ServerSelectionTimeout = TimeSpan.FromMilliseconds(250)
+        });
+        var options = new WolverineOptions();
+        var node = new MongoDbMessageStore(unreachable, AppFixture.DatabaseName, options);
+
+        typeof(MongoDbMessageStore).GetField("_leaderLock", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(node, new LockDocument
+            {
+                Id = MongoConstants.LeaderLockId, NodeId = options.UniqueNodeId, ExpiresAt = DateTime.UtcNow.AddMinutes(1)
+            });
+        node.HasLeadershipLock().ShouldBeTrue();
+
+        await Should.ThrowAsync<TimeoutException>(() => node.ReleaseLeadershipLockAsync());
+
+        node.HasLeadershipLock().ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void a_lease_that_is_not_positive_is_refused(int seconds)
+    {
+        Should.Throw<ArgumentOutOfRangeException>(
+            () => new MongoDbPersistenceOptions { LockLeaseDuration = TimeSpan.FromSeconds(seconds) });
     }
 }

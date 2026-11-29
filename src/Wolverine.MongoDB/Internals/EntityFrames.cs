@@ -155,13 +155,16 @@ public static class MongoEntityOperations
     /// runs against. Plain entities go through <see cref="entityCollection{T}"/>; a <see cref="Saga"/>
     /// subclass lives in its <c>wolverine_saga_*</c> collection, so reading it as an entity would scan an
     /// un-prefixed collection that is never written. Reads carry no version guard, so pointing them at
-    /// the saga collection is safe — it is the write paths that reject sagas (LD4).
+    /// the saga collection is safe — it is the write paths that reject sagas (LD4). The reads never filter
+    /// on <c>_id</c>, so an entity type with no identity member is allowed here, unlike in
+    /// <see cref="entityCollection{T}"/>.
     /// </summary>
     private static IMongoCollection<T> readCollection<T>(IMongoDatabase database) where T : class
     {
         if (!typeof(T).CanBeCastTo<Saga>())
         {
-            return entityCollection<T>(database);
+            MongoIdentityMapping.EnsureIdMemberIfAny(typeof(T));
+            return database.GetCollection<T>(MongoCollectionNaming.ClaimEntity(database, typeof(T)));
         }
 
         MongoIdentityMapping.EnsureIdMember(typeof(T));
