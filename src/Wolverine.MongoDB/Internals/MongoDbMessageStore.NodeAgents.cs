@@ -239,31 +239,34 @@ public partial class MongoDbMessageStore : INodeAgentPersistence
 
         if (settings.NodeRecordRetention > 0)
         {
-            await DeleteOldNodeRecordsAsync(settings.NodeRecordRetention);
+            await DeleteOldNodeRecordsAsync(settings.NodeRecordRetention, token);
         }
 
         return expired.DeletedCount;
     }
 
-    public async Task DeleteOldNodeRecordsAsync(int retainCount)
+    public Task DeleteOldNodeRecordsAsync(int retainCount) => DeleteOldNodeRecordsAsync(retainCount, CancellationToken.None);
+
+    internal async Task DeleteOldNodeRecordsAsync(int retainCount, CancellationToken token)
     {
         if (retainCount <= 0) return;
 
-        // Find the timestamp of the oldest record we want to KEEP, then delete
-        // everything strictly older.
-        var newest = await RecordDocs.Find(FilterDefinition<NodeRecordDocument>.Empty)
+        // The timestamp of the oldest record to KEEP is the retainCount-th newest. Only that one value is read,
+        // then everything strictly older is deleted.
+        var oldestKept = await RecordDocs.Find(FilterDefinition<NodeRecordDocument>.Empty)
             .Sort(Builders<NodeRecordDocument>.Sort.Descending(x => x.Timestamp))
-            .Limit(retainCount)
-            .ToListAsync();
+            .Skip(retainCount - 1)
+            .Limit(1)
+            .Project(x => new { x.Timestamp })
+            .FirstOrDefaultAsync(token);
 
-        if (newest.Count < retainCount)
+        if (oldestKept is null)
         {
             return; // fewer records than the retain count: nothing to trim
         }
 
-        var cutoff = newest[^1].Timestamp;
         await RecordDocs.DeleteManyAsync(
-            Builders<NodeRecordDocument>.Filter.Lt(x => x.Timestamp, cutoff));
+            Builders<NodeRecordDocument>.Filter.Lt(x => x.Timestamp, oldestKept.Timestamp), token);
     }
 
     // Intentionally narrow: clears only node + assignment state, the operational surface
