@@ -62,7 +62,8 @@ public static class PlaceOrderHandler
     {
         foreach (var item in items)
         {
-            var product = await inventory.FindByIdAsync(item.ProductId, ct)
+            // Read on the session: a second line for the same product must see the first line's reservation.
+            var product = await inventory.FindByIdAsync(item.ProductId, session, ct)
                 ?? throw new InvalidOperationException(
                     $"Product '{item.ProductName}' ({item.ProductId}) not found in inventory.");
 
