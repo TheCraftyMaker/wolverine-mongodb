@@ -401,9 +401,7 @@ coercion, unlike Cosmos/RavenDb).
     `TryClaimAsync(id, envelopeId, expires)` stores the envelope id in an optional `envelopeId` element. The envelope that holds a
     claim can take it over again, so an envelope recovered after its node died is not refused as a duplicate of its own stranded
     claim. Another envelope, or a claim stored without an envelope id, is still refused. Anyone can take over a claim whose stored
-    `expires` has passed. A claim is one conditional upsert on `_id`: it inserts a missing claim, takes over a takeable one, and
-    collides on `_id` against a held one. Two late-comers cannot both win, and a claim the reaper deletes mid-attempt is not
-    refused.
+    `expires` has passed. Both takeovers are one `findAndModify`, so two late-comers cannot both win.
   - **Claim lookup.** `IDeduplicationClaimLookup.IsClaimedAsync` counts a claim only while its `expires` lies in the future. An
     expired claim is reported as not held, and a claim attempt would take it over, so the two answers agree.
   - **Both modes, one store.** `CompareByHash` and `CompareByString` both select this store. The modes exist so that an RDBMS
