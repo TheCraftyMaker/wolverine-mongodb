@@ -31,6 +31,9 @@ The major version tracks Wolverine's major version.
 - **Raised the `MongoDB.Driver` floor from 3.12.0 to 3.14.1.** Driver releases 3.13.0 through 3.14.1 fix several CVEs.
   In 3.14.1, `MongoUrl.ToString()`, `MongoServerAddress.ToString()` and `MongoCredential.ToString()` return redacted
   values, so code that builds a connection string from them has to build it another way.
+- **Two unused outbox indexes are no longer created.** No query uses the `wolverine_outgoing_envelopes` indexes on `destination`
+  alone or on `deliverBy`, and each added a write to every outbox insert and delete. Existing deployments keep them until they are
+  dropped by hand (`dropIndex("destination_1")`, `dropIndex("deliverBy_1")`) (#330).
 
 ### Fixed
 - **Inbox recovery claims each row atomically.** Competing recovery passes claim incoming envelopes with one conditional update per
@@ -41,6 +44,35 @@ The major version tracks Wolverine's major version.
 - **`IsHandledAsync` reports by status.** A row counts as handled only when its status is `Handled`.
 - **A late retry never revives a handled message.** Rescheduling a retry for an envelope that is already handled leaves the
   handled document unchanged.
+- **A deduplication claim reaped mid-attempt is no longer refused.** The claim is one conditional upsert. Before, a claim that the
+  TTL monitor, the reaper or a release deleted between the duplicate-key insert and the takeover made the attempt return `false`, so
+  a valid message was dropped as a duplicate (#319).
+- **Saga diagnostics no longer break a saga or claim another store's sagas.** A diagnostics read before the first message of a saga
+  keyed on a member other than `Id` froze a class map with no id member, so every later message of that saga failed. Diagnostics now
+  aligns the identity member first. In a mixed-persistence host, diagnostics listed the sagas that another provider owns; it now lists
+  only the saga chains that the MongoDB provider owns (#320).
+- **`[BsonId]` entities and documents without an identity member.** An entity keyed by `[BsonId]` on a member that no Wolverine
+  convention names (for example `IsoCode`) failed at codegen; the member the driver maps as `_id` is now its identity. `[All]`,
+  `[FirstOrDefault]` and `[Queryable]` never filter on `_id`, and now read a document type that has no identity member at all
+  (#321).
+- **The collection-name guard sees `[All]`, `[FirstOrDefault]` and `[Queryable]`.** A type that collides with another and is read only
+  through one of these attributes now fails host start, instead of failing on its first read inside a handler (#323).
+- **Durability-agent shutdown is quiet.** A scheduled-job tick that stopping cancels no longer logs an error, and a loop that outlives
+  the bounded stop wait no longer throws `ObjectDisposedException` on the disposed cancellation source (#324).
+- **Control listener cleanup.** Each received control message is deleted once, by the batch delete after the poll, instead of a
+  second time from `CompleteAsync`. Disposing the listener waits (bounded) for its poll loop and releases its linked cancellation
+  source. `TryGetEndpoint` returns `null` for a `mongocontrol` URI whose host is not a node id instead of throwing (#325).
+- **Stepping down clears leadership even when the release fails,** and `LockLeaseDuration` refuses a value of zero or less, which
+  no node could ever hold (#326).
+- **Outgoing recovery skips a needless read.** A claim that won all of its envelopes, or none, no longer re-reads which ids it won
+  (#327).
+- **A dead-letter query with a page size of zero or less reads every match.** A negative page size returned a single batch of
+  that many letters on page 1 and threw on later pages (#328).
+- **Node-record trimming reads one timestamp.** The retention pass read up to `NodeRecordRetention` full documents (10,000 by
+  default) to find the oldest record to keep; it now reads only that record's timestamp, and it honours the pass's cancellation
+  token (#329).
+- **A recurring-message record without a name is refused** with `ArgumentOutOfRangeException`, as the RDBMS store does, instead of
+  being stored under an empty `_id` (#331).
 
 ## [1.1.0] - 2026-09-18
 
