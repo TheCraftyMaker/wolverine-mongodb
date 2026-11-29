@@ -41,8 +41,6 @@ The major version tracks Wolverine's major version.
 - **`IsHandledAsync` reports by status.** A row counts as handled only when its status is `Handled`.
 - **A late retry never revives a handled message.** Rescheduling a retry for an envelope that is already handled leaves the
   handled document unchanged.
-- **A recurring-message record without a name is refused** with `ArgumentOutOfRangeException`, as the RDBMS store does, instead of
-  being stored under an empty `_id` (#331).
 
 ## [1.1.0] - 2026-09-18
 
