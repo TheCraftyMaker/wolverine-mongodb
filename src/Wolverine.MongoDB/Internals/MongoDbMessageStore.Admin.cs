@@ -37,12 +37,12 @@ public partial class MongoDbMessageStore : IMessageStoreAdmin
 
         await Outgoing.Indexes.CreateManyAsync(new[]
         {
-            // Compound index serves LoadOutgoingAsync (OwnerId == 0 && Destination == X)
-            // and the distinct-destinations recovery scan.
+            // The only secondary index the outbox needs: every outgoing query that is not by _id leads with
+            // OwnerId (LoadOutgoingAsync, the distinct-destinations recovery scan, the ownership releases and
+            // the dead-node sweep). Nothing queries Destination alone or DeliverBy, so indexes on them would
+            // only add a write to every outbox insert and delete.
             new CreateIndexModel<OutgoingMessage>(
-                Builders<OutgoingMessage>.IndexKeys.Ascending(x => x.OwnerId).Ascending(x => x.Destination)),
-            new CreateIndexModel<OutgoingMessage>(Builders<OutgoingMessage>.IndexKeys.Ascending(x => x.Destination)),
-            new CreateIndexModel<OutgoingMessage>(Builders<OutgoingMessage>.IndexKeys.Ascending(x => x.DeliverBy))
+                Builders<OutgoingMessage>.IndexKeys.Ascending(x => x.OwnerId).Ascending(x => x.Destination))
         });
 
         await DeadLetterDocs.Indexes.CreateManyAsync(new[]
