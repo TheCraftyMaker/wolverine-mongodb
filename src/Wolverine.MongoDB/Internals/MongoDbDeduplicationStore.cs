@@ -27,12 +27,12 @@ public class DeduplicationClaimDocument
 /// <c>DurabilitySettings.MessageDeduplicationMode</c> is not <c>None</c>; otherwise the store returns
 /// <see cref="NullDeduplicationStore.Instance"/> and provisions nothing (the contract's requirement).
 /// <para>
-/// <b>Claim = one insert.</b> <see cref="TryClaimAsync(string, DateTimeOffset, CancellationToken)"/> is an
-/// <c>InsertOneAsync</c> on the claim's own id: two nodes racing for the same id both hit the same
-/// <c>_id</c>, exactly one insert succeeds and the other gets a duplicate-key error — no read-then-write
-/// window. A duplicate whose <em>stored</em> window has already passed is then taken over atomically
-/// (<c>findAndModify</c> predicated on <c>expires &lt;= now</c>), so the configured retention window is
-/// honoured to the instant rather than to the reaper's cadence. The envelope-aware overload also lets the
+/// <b>Claim = one conditional upsert.</b> <see cref="TryClaimAsync(string, DateTimeOffset, CancellationToken)"/>
+/// is an upsert on the claim's own id, filtered on <c>expires &lt;= now</c>. A missing claim is inserted, a claim
+/// whose <em>stored</em> window has passed is taken over, and a claim that is still held makes the insert collide on
+/// <c>_id</c>, which refuses the attempt. Two nodes racing for the same id both hit the same <c>_id</c>, so exactly
+/// one wins, and a claim that the reaper deletes mid-attempt cannot turn the answer into a refusal. The configured
+/// retention window is honoured to the instant rather than to the reaper's cadence. The envelope-aware overload also lets the
 /// envelope that recorded the claim take it over again, so an envelope recovered after its node died is not
 /// refused as a duplicate of its own stranded claim; any other envelope is still refused.
 /// The stored instant, never the current setting, decides: shortening
@@ -92,35 +92,27 @@ public sealed class MongoDbDeduplicationStore : IDeduplicationStore, IEnvelopeAw
     private async Task<bool> claimAsync(string deduplicationId, Guid? envelopeId, DateTimeOffset expires,
         CancellationToken cancellation)
     {
-        var claim = new DeduplicationClaimDocument
-        {
-            Id = deduplicationId, Expires = expires.ToUniversalTime(), EnvelopeId = envelopeId
-        };
+        // A stored claim is taken over when its window has passed, since it protects nothing any more, or when the
+        // same envelope holds it. The upsert matches such a claim or inserts a new one. A claim that is still held
+        // misses the filter, so the insert collides on _id and the attempt is refused.
+        var filter = Builders<DeduplicationClaimDocument>.Filter;
+        var passed = filter.Lte(x => x.Expires, DateTimeOffset.UtcNow);
+        var takeable = envelopeId is { } id ? filter.Or(passed, filter.Eq(x => x.EnvelopeId, id)) : passed;
+
+        var update = Builders<DeduplicationClaimDocument>.Update.Set(x => x.Expires, expires.ToUniversalTime());
+        update = envelopeId is { } owner
+            ? update.Set(x => x.EnvelopeId, owner)
+            : update.Unset(x => x.EnvelopeId);
+
         try
         {
-            await _claims.InsertOneAsync(claim, cancellationToken: cancellation);
+            await _claims.UpdateOneAsync(filter.And(filter.Eq(x => x.Id, deduplicationId), takeable), update,
+                new UpdateOptions { IsUpsert = true }, cancellation);
             return true;
         }
         catch (MongoWriteException e) when (e.WriteError?.Category == ServerErrorCategory.DuplicateKey)
         {
-            // Already claimed. The claim is taken over when its stored window has passed, since it protects nothing
-            // any more, or when the same envelope holds it. One conditional update decides, so two late-comers
-            // cannot both win.
-            var filter = Builders<DeduplicationClaimDocument>.Filter;
-            var passed = filter.Lte(x => x.Expires, DateTimeOffset.UtcNow);
-            var takeable = envelopeId is { } id ? filter.Or(passed, filter.Eq(x => x.EnvelopeId, id)) : passed;
-
-            var update = Builders<DeduplicationClaimDocument>.Update.Set(x => x.Expires, claim.Expires);
-            update = envelopeId is { } owner
-                ? update.Set(x => x.EnvelopeId, owner)
-                : update.Unset(x => x.EnvelopeId);
-
-            var takenOver = await _claims.FindOneAndUpdateAsync(
-                filter.And(filter.Eq(x => x.Id, deduplicationId), takeable), update,
-                new FindOneAndUpdateOptions<DeduplicationClaimDocument> { ReturnDocument = ReturnDocument.After },
-                cancellation);
-
-            return takenOver is not null;
+            return false;
         }
     }
 
