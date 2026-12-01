@@ -59,16 +59,9 @@ public class MongoDbDurabilityAgent : IAgent
 
             while (!token.IsCancellationRequested)
             {
-                try
-                {
-                    await _parent.RecoverOrphanedIncomingAsync(_runtime, token);
-                    await _parent.RecoverOrphanedOutgoingAsync(_runtime, token);
-                    await _parent.ReplayDeadLettersAsync(token);
-                }
-                catch (Exception e) when (!token.IsCancellationRequested)
-                {
-                    _logger.LogError(e, "Recovery loop tick failed");
-                }
+                await runRecoveryStepAsync("incoming recovery", () => _parent.RecoverOrphanedIncomingAsync(_runtime, token), token);
+                await runRecoveryStepAsync("outgoing recovery", () => _parent.RecoverOrphanedOutgoingAsync(_runtime, token), token);
+                await runRecoveryStepAsync("dead-letter replay", () => _parent.ReplayDeadLettersAsync(token), token);
 
                 await timer.WaitForNextTickAsync(token);
             }
@@ -176,6 +169,19 @@ public class MongoDbDurabilityAgent : IAgent
                 await timer.WaitForNextTickAsync(token);
             }
         }, token);
+    }
+
+    // Each recovery step fails alone: a step that throws on every tick must not stop the steps after it.
+    private async Task runRecoveryStepAsync(string step, Func<Task> run, CancellationToken token)
+    {
+        try
+        {
+            await run();
+        }
+        catch (Exception e) when (!token.IsCancellationRequested)
+        {
+            _logger.LogError(e, "Recovery loop {Step} failed", step);
+        }
     }
 
     private async Task runScheduledJobs(CancellationToken token)

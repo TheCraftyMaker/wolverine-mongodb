@@ -36,6 +36,9 @@ The major version tracks Wolverine's major version.
   dropped by hand (`dropIndex("destination_1")`, `dropIndex("deliverBy_1")`) (#330).
 
 ### Fixed
+- **One failing recovery step, destination or listener no longer stops the rest of the tick.** Incoming recovery, outgoing
+  recovery and dead-letter replay each run in their own `try` block, and each destination and listener is isolated and logged.
+  An outbox row for an unregistered transport used to stop all dead-letter replay.
 - **Releasing an inbox claim deletes the row.** `DeleteIncomingEnvelopeAsync` is implemented, so a message whose claim was released
   is no longer read as handled when it is delivered again.
 - **Inbox recovery claims each row atomically.** Competing recovery passes claim incoming envelopes with one conditional update per
