@@ -36,6 +36,8 @@ The major version tracks Wolverine's major version.
   dropped by hand (`dropIndex("destination_1")`, `dropIndex("deliverBy_1")`) (#330).
 
 ### Fixed
+- **A saga `NotFound` handler commits its writes.** Its session writes and the messages it cascades were part of a transaction
+  that nothing committed, so they were lost without an error. Saga chains now commit after the `NotFound` branch too.
 - **An Ancillary store no longer releases the rows of live nodes.** The dead-node sweep read node documents from its own database,
   which is empty for an Ancillary store. It now takes the live node numbers from the Main store.
 - **Orphan recovery releases rows that a listener or sender refused.** Recovery hands claimed rows over one at a time. When the

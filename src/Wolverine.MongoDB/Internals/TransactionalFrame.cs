@@ -107,12 +107,24 @@ internal class TransactionalFrame : AsyncFrame, IFlushesMessages
 /// outgoing messages. Emitted as a postprocessor (part of <see cref="TransactionalFrame"/>'s
 /// try-block via Next) so the commit happens before the outgoing messages are relayed
 /// to the broker — committing AFTER the handler writes and flushing AFTER the commit.
+/// The commit is guarded by <c>IsInTransaction</c>, so a second commit frame on a path that
+/// already committed does nothing.
 /// </summary>
 internal class CommitMongoTransactionFrame : AsyncFrame
 {
+    private readonly bool _flushOutgoing;
     private Variable? _cancellation;
     private Variable? _session;
     private Variable? _context;
+
+    /// <param name="flushOutgoing">
+    /// <c>false</c> emits the commit alone. The outgoing messages are then flushed by the
+    /// pipeline after the handler returns, which is still after the commit.
+    /// </param>
+    public CommitMongoTransactionFrame(bool flushOutgoing = true)
+    {
+        _flushOutgoing = flushOutgoing;
+    }
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
@@ -121,6 +133,11 @@ internal class CommitMongoTransactionFrame : AsyncFrame
 
         _cancellation = chain.FindVariable(typeof(CancellationToken));
         yield return _cancellation;
+
+        if (!_flushOutgoing)
+        {
+            yield break;
+        }
 
         _context = chain.TryFindVariable(typeof(IMessageContext), VariableSource.NotServices);
         if (_context != null)
@@ -132,7 +149,9 @@ internal class CommitMongoTransactionFrame : AsyncFrame
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
         writer.BlankLine();
-        writer.WriteComment("Commit the MongoDB outbox transaction, then flush outgoing messages");
+        writer.WriteComment(_flushOutgoing
+            ? "Commit the MongoDB outbox transaction, then flush outgoing messages"
+            : "Commit the MongoDB outbox transaction if no earlier frame on this path committed it");
         writer.Write($"BLOCK:if ({_session!.Usage}.IsInTransaction)");
         writer.Write(
             $"await {_session.Usage}.{nameof(IClientSessionHandle.CommitTransactionAsync)}({_cancellation!.Usage}).ConfigureAwait(false);");

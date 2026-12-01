@@ -32,14 +32,13 @@ public class MongoDbPersistenceFrameProvider : IPersistenceFrameProvider
             // writes and flushing AFTER the commit (avoiding flush-before-commit).
             chain.Middleware.Add(new TransactionalFrame());
 
-            // Saga chains receive their single commit+flush from CommitUnitOfWorkFrame (which
-            // SagaChain inlines right after the saga write), so the postprocessor must be
-            // skipped for them — otherwise CommitMongoTransactionFrame is emitted twice and the
-            // outbox is flushed twice. Mirrors the Cosmos/RavenDb `chain is not SagaChain` guard.
-            if (chain is not SagaChain)
-            {
-                chain.Postprocessors.Add(new CommitMongoTransactionFrame());
-            }
+            // On the start and saga-exists branches a saga chain commits and flushes through
+            // CommitUnitOfWorkFrame, which SagaChain inlines right after the saga write. The
+            // NotFound branch gets no such frame, so saga chains take a commit-only postprocessor:
+            // it commits the NotFound branch and does nothing where the transaction is already
+            // committed. It does not flush, because a second flush on the other branches would
+            // trip MultiFlushMode.AssertOnMultiples; the pipeline flushes after the handler returns.
+            chain.Postprocessors.Add(new CommitMongoTransactionFrame(flushOutgoing: chain is not SagaChain));
         }
     }
 
