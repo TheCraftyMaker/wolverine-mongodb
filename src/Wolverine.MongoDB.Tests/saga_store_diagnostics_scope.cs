@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using MongoDB.Driver;
 using Shouldly;
+using Wolverine.Attributes;
 using Wolverine.Configuration;
 using Wolverine.Persistence;
 using Wolverine.Persistence.Sagas;
@@ -84,6 +85,35 @@ public class saga_store_diagnostics_scope
             .ShouldBeEmpty();
     }
 
+    /// <summary>
+    /// Under <see cref="MultipleHandlerBehavior.Separated"/>, two saga types that start on the same message each get a
+    /// saga chain under the parent chain's <c>ByEndpoint</c>, outside <c>HandlerGraph.Chains</c>. Both are MongoDB
+    /// sagas, so diagnostics lists and reads both.
+    /// </summary>
+    [Fact]
+    public async Task every_saga_of_a_separated_message_is_listed_and_readable()
+    {
+        using var host = await BuildHostAsync(opts =>
+        {
+            opts.MultipleHandlerBehavior = MultipleHandlerBehavior.Separated;
+            opts.Discovery.DisableConventionalDiscovery()
+                .IncludeType(typeof(SepAlphaSaga))
+                .IncludeType(typeof(SepBetaSaga));
+        });
+
+        var diagnostics = host.GetRuntime().SagaStorage;
+        var registered = (await diagnostics.GetRegisteredSagasAsync(Ct)).Select(x => x.StateType.FullName).ToList();
+        registered.ShouldContain(typeof(SepAlphaSaga).FullName);
+        registered.ShouldContain(typeof(SepBetaSaga).FullName);
+
+        var id = Guid.NewGuid();
+        await host.TrackActivity().IncludeExternalTransports().SendMessageAndWaitAsync(new StartSeparatedSagas(id));
+
+        (await diagnostics.ReadSagaAsync(typeof(SepAlphaSaga).FullName!, id, Ct)).ShouldNotBeNull();
+        (await diagnostics.ReadSagaAsync(typeof(SepBetaSaga).FullName!, id, Ct)).ShouldNotBeNull();
+        (await diagnostics.ListSagaInstancesAsync(typeof(SepBetaSaga).FullName!, 10, Ct)).ShouldHaveSingleItem();
+    }
+
     /// <summary>A selective provider that owns the chain of exactly one saga type.</summary>
     private sealed class ForeignSagaProvider : persistence_provider_precedence.SelectiveProvider, IPersistenceFrameProvider
     {
@@ -108,6 +138,26 @@ public class DiagShipmentSaga : Wolverine.Saga
         DiagShipmentId = cmd.DiagShipmentId;
         Note = cmd.Note;
     }
+}
+
+public record StartSeparatedSagas(Guid Id);
+
+// Two saga types starting on one message need MultipleHandlerBehavior.Separated; [WolverineIgnore] keeps them out of
+// conventional discovery in sibling suites, and IncludeType still registers them.
+[WolverineIgnore]
+public class SepAlphaSaga : Wolverine.Saga
+{
+    public Guid Id { get; set; }
+
+    public void Start(StartSeparatedSagas cmd) => Id = cmd.Id;
+}
+
+[WolverineIgnore]
+public class SepBetaSaga : Wolverine.Saga
+{
+    public Guid Id { get; set; }
+
+    public void Start(StartSeparatedSagas cmd) => Id = cmd.Id;
 }
 
 public record StartForeignDiagSaga(string Id);

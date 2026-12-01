@@ -248,7 +248,9 @@ internal sealed class MongoDbSagaStoreDiagnostics : ISagaStoreDiagnostics
             var graph = handlerGraph();
             var container = readContainer(graph);
 
-            foreach (var chain in graph.Chains.OfType<SagaChain>())
+            // Chains holds only the root chain of each message type. Under MultipleHandlerBehavior.Separated, a
+            // message that several saga types handle gets one saga chain per saga type in the root's ByEndpoint.
+            foreach (var chain in graph.Chains.SelectMany(c => c.ByEndpoint.Prepend(c)).OfType<SagaChain>())
             {
                 // CanPersist answers true for every type (IsCatchAll), so it cannot tell a MongoDB saga from
                 // one a selective provider owns. Ask the question SagaChain asks when it generates the saga

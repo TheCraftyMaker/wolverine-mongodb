@@ -148,6 +148,9 @@ two-variable delete overload and never construct an `IStorageAction<T>`.
 
 Read-only, reflection-driven surface for saga-explorer tooling (mirrors `RavenDbSagaStoreDiagnostics`).
 Saga descriptors are tagged `"MongoDb"` and indexed by both `FullName` and short `Name`.
+The index reads every root chain in `HandlerGraph.Chains` and the chains in its `ByEndpoint`. Under
+`MultipleHandlerBehavior.Separated`, a message that several saga types handle gets one saga chain per saga type there, the
+same set as core's internal `HandlerGraph.SagaChains()`.
 `ListSagaInstancesAsync`'s `count` argument is clamped to `[0, 1000]`. Reads go directly against the
 `wolverine_saga_<type>` collections the saga frames write to, matching on native `_id` (no string
 coercion, unlike Cosmos/RavenDb).

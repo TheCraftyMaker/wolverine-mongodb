@@ -36,6 +36,8 @@ The major version tracks Wolverine's major version.
   dropped by hand (`dropIndex("destination_1")`, `dropIndex("deliverBy_1")`) (#330).
 
 ### Fixed
+- **Saga store diagnostics list every saga under `MultipleHandlerBehavior.Separated`.** A saga type whose messages are all shared
+  with another saga type was missing from `GetRegisteredSagasAsync`, and `ReadSagaAsync` returned `null` for its instances.
 - **Inbox recovery leaves the rows of a listener that owns its own recovery.** A single node listener and the companion local queue
   of a global partition slot are live on nodes that do not run them. The durability agent no longer claims their rows, so a
   message cannot run beside the slot owner.
