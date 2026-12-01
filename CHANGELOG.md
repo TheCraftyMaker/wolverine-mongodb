@@ -36,6 +36,9 @@ The major version tracks Wolverine's major version.
   dropped by hand (`dropIndex("destination_1")`, `dropIndex("deliverBy_1")`) (#330).
 
 ### Fixed
+- **Inbox recovery leaves the rows of a listener that owns its own recovery.** A single node listener and the companion local queue
+  of a global partition slot are live on nodes that do not run them. The durability agent no longer claims their rows, so a
+  message cannot run beside the slot owner.
 - **A lease too short for the health check interval is reported.** The leader stops reporting leadership at 75% of
   `LockLeaseDuration`; with a lease under 4/3 of `HealthCheckPollingTime` it stepped down on every health check. A Balanced host
   now logs a warning at startup (#364).

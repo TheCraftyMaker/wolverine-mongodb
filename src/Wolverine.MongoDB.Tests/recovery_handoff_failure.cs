@@ -42,6 +42,8 @@ public class recovery_handoff_failure
     private static (IWolverineRuntime Runtime, Stub<IEndpointCollection> Endpoints) buildRuntime(DurabilitySettings settings)
     {
         var (endpoints, endpointsStub) = Stub<IEndpointCollection>.Create();
+        endpointsStub.Members["IsSingleNodeListener"] = _ => false;
+        endpointsStub.Members["GlobalPartitionSlotFor"] = _ => null;
         var (runtime, runtimeStub) = Stub<IWolverineRuntime>.Create();
         runtimeStub.Members["get_Endpoints"] = _ => endpoints;
         runtimeStub.Members["get_DurabilitySettings"] = _ => settings;
@@ -76,6 +78,29 @@ public class recovery_handoff_failure
         stub.Members["get_Status"] = _ => ListeningStatus.Accepting;
         stub.Members["EnqueueDirectlyAsync"] = args => enqueue((IReadOnlyList<Envelope>)args![0]!);
         return proxy;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task rows_of_a_listener_that_owns_its_inbox_recovery_are_left_alone(bool singleNodeListener)
+    {
+        var listener = new Uri("local://partition-companion");
+        var (store, envelopes) = await storeIncoming(listener, 1);
+        var (runtime, endpoints) = buildRuntime(new DurabilitySettings());
+        var enqueued = new List<Envelope>();
+        endpoints.Members["FindListenerCircuit"] = _ => circuit(batch =>
+        {
+            enqueued.AddRange(batch);
+            return Task.CompletedTask;
+        });
+        endpoints.Members["IsSingleNodeListener"] = _ => singleNodeListener;
+        endpoints.Members["GlobalPartitionSlotFor"] = _ => singleNodeListener ? null : new Uri("rabbitmq://queue/slot3");
+
+        await store.RecoverOrphanedIncomingAsync(runtime, Ct);
+
+        enqueued.ShouldBeEmpty();
+        (await ownerOfIncoming(store, envelopes[0])).ShouldBe(0);
     }
 
     [Fact]

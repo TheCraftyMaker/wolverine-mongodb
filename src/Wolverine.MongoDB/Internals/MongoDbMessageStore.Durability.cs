@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using Wolverine.Configuration;
 using Wolverine.Persistence.Durability;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Serialization;
@@ -236,6 +237,13 @@ public partial class MongoDbMessageStore
 
     private async Task recoverIncomingForListenerAsync(IWolverineRuntime runtime, Uri listener, CancellationToken token)
     {
+        // The agent runs per database, so it may sit on a node that does not execute this address: a single node
+        // listener or a global partition's companion queue recovers through the listener that owns it.
+        if (runtime.Endpoints.ListenerOwnsItsInboxRecovery(listener))
+        {
+            return;
+        }
+
         var circuit = runtime.Endpoints.FindListenerCircuit(listener);
         if (circuit is null || circuit.Status != ListeningStatus.Accepting)
         {
