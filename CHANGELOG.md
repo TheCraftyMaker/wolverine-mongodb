@@ -36,6 +36,9 @@ The major version tracks Wolverine's major version.
   dropped by hand (`dropIndex("destination_1")`, `dropIndex("deliverBy_1")`) (#330).
 
 ### Fixed
+- **The collection-name collision check reads compound-handler and middleware methods.** An `[Entity]`, `[All]`,
+  `[FirstOrDefault]` or `[Queryable]` parameter on a `Before`, `Load` or `Validate` method, or on middleware registered before
+  `UseMongoDbPersistence`, now stops the host start on a collision, instead of failing the first message that the handler receives.
 - **Saga store diagnostics list every saga under `MultipleHandlerBehavior.Separated`.** A saga type whose messages are all shared
   with another saga type was missing from `GetRegisteredSagasAsync`, and `ReadSagaAsync` returned `null` for its instances.
 - **Inbox recovery leaves the rows of a listener that owns its own recovery.** A single node listener and the companion local queue

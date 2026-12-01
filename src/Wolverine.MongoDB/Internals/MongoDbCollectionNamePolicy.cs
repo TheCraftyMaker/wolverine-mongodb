@@ -1,9 +1,13 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 using JasperFx;
 using JasperFx.CodeGeneration;
+using JasperFx.CodeGeneration.Frames;
 using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
+using Wolverine.Attributes;
 using Wolverine.Configuration;
+using Wolverine.Middleware;
 using Wolverine.Persistence;
 using Wolverine.Persistence.Sagas;
 using Wolverine.Runtime.Handlers;
@@ -42,6 +46,7 @@ internal sealed class MongoDbCollectionNamePolicy : IHandlerPolicy
 
     public void Apply(IReadOnlyList<HandlerChain> chains, GenerationRules rules, IServiceContainer container)
     {
+        // HandlerGraph.Compile passes the ByEndpoint chains of separated handlers here too, not only the root chains.
         foreach (var chain in chains)
         {
             if (chain is SagaChain sagaChain
@@ -75,8 +80,8 @@ internal sealed class MongoDbCollectionNamePolicy : IHandlerPolicy
     }
 
     /// <summary>
-    /// The types Wolverine will ask this provider to persist or read for one chain, mirroring exactly the
-    /// four shapes core keys on and nothing else:
+    /// The types Wolverine will ask this provider to persist or read for one chain, mirroring the four
+    /// shapes core keys on:
     /// <list type="number">
     /// <item><description>a return value closing <c>IStorageAction&lt;T&gt;</c> — <c>Insert&lt;T&gt;</c>,
     /// <c>Update&lt;T&gt;</c>, <c>Store&lt;T&gt;</c>, <c>Delete&lt;T&gt;</c>, <c>Nothing&lt;T&gt;</c>, or the
@@ -90,8 +95,14 @@ internal sealed class MongoDbCollectionNamePolicy : IHandlerPolicy
     /// <c>[FirstOrDefault]</c> (<c>T</c>) or <c>[Queryable]</c> (<c>IQueryable&lt;T&gt;</c>). These derive
     /// from <c>WolverineParameterAttribute</c>, not <c>EntityAttribute</c>, so shape 3 misses them.</description></item>
     /// </list>
-    /// A shape this walk misses degrades to the claim the runtime collection accessors take, never to
-    /// silence.
+    /// Core applies the attributes of shapes 3 and 4 to the parameters of every middleware method call too
+    /// (<c>HandlerChain.applyCustomizations</c>), but it only adds those calls when the chain generates its
+    /// code, after this policy has run. So the walk also reads the compound-handler methods that
+    /// <c>Chain.ApplyImpliedMiddlewareFromHandlers</c> will add (<c>Before</c>, <c>Load</c>,
+    /// <c>Validate</c> and their <c>Async</c> forms, selected by <c>MiddlewarePolicy.FilterMethods</c>) and the
+    /// middleware calls already on the chain. Middleware registered after <c>UseMongoDbPersistence</c> is
+    /// applied after this policy and is not seen. A shape this walk misses degrades to the claim the runtime
+    /// collection accessors take, never to silence.
     /// </summary>
     [UnconditionalSuppressMessage("Trimming", "IL2070",
         Justification = "GetInterfaces()/GetParameters() over handler return and parameter types that handler discovery has already statically rooted; no assembly scanning is introduced. See AOT guide.")]
@@ -107,17 +118,40 @@ internal sealed class MongoDbCollectionNamePolicy : IHandlerPolicy
                 }
             }
 
-            foreach (var parameter in call.Method.GetParameters())
+            foreach (var parameterType in attributedParameterTypes(call.Method))
             {
-                var attributes = parameter.GetCustomAttributes(true);
-                if (attributes.OfType<EntityAttribute>().Any())
-                {
-                    yield return parameter.ParameterType;
-                }
-                else if (attributes.Any(x => x is AllAttribute or FirstOrDefaultAttribute or QueryableAttribute))
-                {
-                    yield return queriedType(parameter.ParameterType);
-                }
+                yield return parameterType;
+            }
+        }
+
+        var middlewareMethods = chain.HandlerCalls()
+            .Select(x => x.HandlerType)
+            .Distinct()
+            .SelectMany(handlerType => MiddlewarePolicy.FilterMethods<WolverineBeforeAttribute>(chain,
+                handlerType.GetMethods(), MiddlewarePolicy.BeforeMethodNames))
+            .Concat(chain.Middleware.OfType<MethodCall>().Select(x => x.Method));
+
+        foreach (var method in middlewareMethods)
+        {
+            foreach (var parameterType in attributedParameterTypes(method))
+            {
+                yield return parameterType;
+            }
+        }
+    }
+
+    private static IEnumerable<Type> attributedParameterTypes(MethodInfo method)
+    {
+        foreach (var parameter in method.GetParameters())
+        {
+            var attributes = parameter.GetCustomAttributes(true);
+            if (attributes.OfType<EntityAttribute>().Any())
+            {
+                yield return parameter.ParameterType;
+            }
+            else if (attributes.Any(x => x is AllAttribute or FirstOrDefaultAttribute or QueryableAttribute))
+            {
+                yield return queriedType(parameter.ParameterType);
             }
         }
     }

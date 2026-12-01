@@ -40,6 +40,10 @@ namespace Wolverine.MongoDB.Tests
         public collection_name_collision_guard(AppFixture fixture) => _fixture = fixture;
 
         private IHost BuildHost(string databaseName, Action<MongoDbPersistenceOptions>? configure, params Type[] handlerTypes)
+            => BuildHost(databaseName, beforePersistence: null, configure, handlerTypes);
+
+        private IHost BuildHost(string databaseName, Action<WolverineOptions>? beforePersistence,
+            Action<MongoDbPersistenceOptions>? configure, Type[] handlerTypes)
         {
             return Host.CreateDefaultBuilder()
                 .UseWolverine(opts =>
@@ -56,6 +60,7 @@ namespace Wolverine.MongoDB.Tests
                     }
 
                     opts.Services.AddSingleton<IMongoClient>(_fixture.Client);
+                    beforePersistence?.Invoke(opts);
                     opts.UseMongoDbPersistence(databaseName, configure);
                     opts.Policies.AutoApplyTransactions();
                 }).Build();
@@ -103,6 +108,50 @@ namespace Wolverine.MongoDB.Tests
         {
             var database = "collision_guard_query_" + suffix;
             using var host = BuildHost(database, configure: null, typeof(CollisionAlpha.AlphaManifestHandler), reader);
+
+            var ex = await Should.ThrowAsync<Exception>(() => host.StartAsync());
+            var text = ex.ToString();
+
+            text.ShouldContain("Wolverine.MongoDB.Tests.CollisionAlpha.Manifest");
+            text.ShouldContain("Wolverine.MongoDB.Tests.CollisionBeta.Manifest");
+            text.ShouldContain("MapEntityCollection");
+        }
+
+        /// <summary>
+        /// Core applies <c>[Entity]</c> to the <c>Before</c>/<c>Load</c>/<c>Validate</c> methods of a compound
+        /// handler as well, when the chain generates its code. A type that one handler only loads there still
+        /// claims its collection when the host starts, rather than on the first message inside a handler.
+        /// </summary>
+        [Theory]
+        [InlineData(typeof(CollisionBeta.BetaManifestBeforeLoader), "before")]
+        [InlineData(typeof(CollisionBeta.BetaManifestLoadLoader), "load")]
+        [InlineData(typeof(CollisionBeta.BetaManifestValidateLoader), "validate")]
+        public async Task an_entity_loaded_by_a_compound_handler_method_still_fails_host_start(Type loader, string suffix)
+        {
+            var database = "collision_guard_compound_" + suffix;
+            using var host = BuildHost(database, configure: null, typeof(CollisionAlpha.AlphaManifestHandler), loader);
+
+            var ex = await Should.ThrowAsync<Exception>(() => host.StartAsync());
+            var text = ex.ToString();
+
+            text.ShouldContain("Wolverine.MongoDB.Tests.CollisionAlpha.Manifest");
+            text.ShouldContain("Wolverine.MongoDB.Tests.CollisionBeta.Manifest");
+            text.ShouldContain("MapEntityCollection");
+        }
+
+        /// <summary>
+        /// Core applies <c>[Entity]</c> to every middleware method call on the chain. Middleware registered
+        /// before the persistence is already on the chain when the policy runs, so its parameters count too.
+        /// </summary>
+        [Fact]
+        public async Task an_entity_loaded_by_registered_middleware_still_fails_host_start()
+        {
+            const string database = "collision_guard_middleware";
+            using var host = BuildHost(database,
+                opts => opts.Policies.AddMiddleware(typeof(CollisionBeta.BetaManifestMiddleware),
+                    chain => chain.MessageType == typeof(CollisionBeta.CheckBetaManifest)),
+                configure: null,
+                [typeof(CollisionAlpha.AlphaManifestHandler), typeof(CollisionBeta.BetaManifestChecker)]);
 
             var ex = await Should.ThrowAsync<Exception>(() => host.StartAsync());
             var text = ex.ToString();
@@ -374,6 +423,46 @@ namespace Wolverine.MongoDB.Tests.CollisionBeta
     public static class BetaManifestQueryableReader
     {
         public static void Handle(QueryBetaManifests msg, [Queryable] IQueryable<Manifest> manifests) { }
+    }
+
+    public record LoadBetaManifestBefore(string Id);
+    public record LoadBetaManifestLoad(string Id);
+    public record LoadBetaManifestValidate(string Id);
+    public record CheckBetaManifest(string Id);
+
+    // Deliberately colliding — see the CollisionAlpha note. Each loads Manifest only in a compound-handler method.
+    [WolverineIgnore]
+    public static class BetaManifestBeforeLoader
+    {
+        public static void Before(LoadBetaManifestBefore msg, [Entity] Manifest manifest) { }
+        public static void Handle(LoadBetaManifestBefore msg) { }
+    }
+
+    [WolverineIgnore]
+    public static class BetaManifestLoadLoader
+    {
+        public static void Load(LoadBetaManifestLoad msg, [Entity] Manifest manifest) { }
+        public static void Handle(LoadBetaManifestLoad msg) { }
+    }
+
+    [WolverineIgnore]
+    public static class BetaManifestValidateLoader
+    {
+        public static void Validate(LoadBetaManifestValidate msg, [Entity] Manifest manifest) { }
+        public static void Handle(LoadBetaManifestValidate msg) { }
+    }
+
+    // Deliberately colliding — see the CollisionAlpha note. Manifest is loaded only by the middleware below.
+    [WolverineIgnore]
+    public static class BetaManifestChecker
+    {
+        public static void Handle(CheckBetaManifest msg) { }
+    }
+
+    [WolverineIgnore]
+    public static class BetaManifestMiddleware
+    {
+        public static void Before(CheckBetaManifest msg, [Entity] Manifest manifest) { }
     }
 
     /// <summary>Saga whose simple name collides with <c>CollisionAlpha.DispatchSaga</c>.</summary>
