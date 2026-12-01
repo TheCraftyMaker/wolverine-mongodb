@@ -10,6 +10,9 @@ using Wolverine.Transports.Sending;
 
 namespace Wolverine.MongoDB.Internals;
 
+/// <summary>The live node numbers as the Main store reports them, and the highest number ever observed.</summary>
+internal readonly record struct ActiveNodes(IReadOnlyList<int> Numbers, int HighWaterMark);
+
 public partial class MongoDbMessageStore
 {
     /// <summary>
@@ -299,13 +302,18 @@ public partial class MongoDbMessageStore
     /// (3) would still exclude a starting node and the In(confirmed) whitelist would still exclude
     /// any number unobserved at both reads.
     ///
+    /// An Ancillary store has no node documents of its own: it takes the live numbers from the Main store through
+    /// <paramref name="mainStoreNodes"/> and judges only owners up to that list's high-water mark, as the RDBMS
+    /// providers do. Without that list, or with an empty one, it releases nothing.
+    ///
     /// Cost: a crashed node's envelopes are rescued one recovery interval later than before.
     /// Graceful shutdown is unaffected — it releases ownership directly via ReleaseAllOwnershipAsync.
     /// Residual (out of scope, see FOLLOWUPS): if a *live* node's document is deleted by a reaper
     /// while it is still claiming, its work is released after two ticks — the same semantic the RDBMS
     /// single-statement release has; closing it requires an ownership fencing token.
     /// </summary>
-    internal async Task<int> ReleaseDeadNodeOwnershipAsync(CancellationToken token)
+    internal async Task<int> ReleaseDeadNodeOwnershipAsync(CancellationToken token,
+        Func<CancellationToken, ValueTask<ActiveNodes>>? mainStoreNodes = null)
     {
         // OWNED FIRST, LIVE SECOND. This order is load-bearing (see fact 3 above): it makes the
         // liveness check strictly later than the evidence of ownership, so a node that is merely
@@ -318,15 +326,35 @@ public partial class MongoDbMessageStore
             .Distinct(x => x.OwnerId, FilterDefinition<OutgoingMessage>.Empty, cancellationToken: token)
             .ToListAsync(token));
 
-        var live = (await NodeDocs
-            .Find(FilterDefinition<NodeDocument>.Empty)
-            .Project(x => x.AssignedNodeNumber)
-            .ToListAsync(token)).ToHashSet();
+        HashSet<int> live;
+        var highWaterMark = 0;
+
+        if (Role == MessageStoreRole.Main)
+        {
+            live = (await NodeDocs
+                .Find(FilterDefinition<NodeDocument>.Empty)
+                .Project(x => x.AssignedNodeNumber)
+                .ToListAsync(token)).ToHashSet();
+        }
+        else
+        {
+            // Node documents live in the Main store only, so an Ancillary store's own collection is empty and
+            // would condemn every owner. Without a node list from the Main store the sweep releases nothing.
+            if (mainStoreNodes is null) return 0;
+
+            var active = await mainStoreNodes(token);
+            if (active.Numbers.Count == 0) return 0;
+
+            live = active.Numbers.ToHashSet();
+            highWaterMark = active.HighWaterMark;
+        }
 
         // AnyNode (0) is by definition not "owned".
         live.Add(MongoConstants.AnyNode);
 
-        var deadNow = owned.Where(n => !live.Contains(n)).ToHashSet();
+        // The list from the Main store can be up to one polling interval old. A node newer than the list is not
+        // in it, and node numbers only grow, so owners above the high-water mark are not judged.
+        var deadNow = owned.Where(n => !live.Contains(n) && (highWaterMark == 0 || n <= highWaterMark)).ToHashSet();
         var confirmed = _previousDeadOwners is null
             ? []
             : deadNow.Intersect(_previousDeadOwners).ToList();

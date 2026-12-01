@@ -139,6 +139,14 @@ public class MongoDbDurabilityAgent : IAgent
     /// </summary>
     internal bool RunsOrphanSweep => _settings.Mode != DurabilityMode.Solo;
 
+    // Node documents live in the Main store only, so an Ancillary store judges liveness against its list.
+    private async ValueTask<ActiveNodes> activeNodesFromMainStore(CancellationToken token)
+    {
+        var cache = ActiveNodeNumberCache.For(_runtime);
+        var numbers = await cache.FetchAsync(token);
+        return new ActiveNodes(numbers, cache.HighWaterMark);
+    }
+
     /// <summary>
     /// GH-3971 parity: the dead-node ownership sweep used to ride the recovery loop, which tied its cadence
     /// to <see cref="DurabilitySettings.ScheduledJobPollingTime"/> — slowing scheduled-message polling also
@@ -159,7 +167,7 @@ public class MongoDbDurabilityAgent : IAgent
             {
                 try
                 {
-                    await _parent.ReleaseDeadNodeOwnershipAsync(token);
+                    await _parent.ReleaseDeadNodeOwnershipAsync(token, activeNodesFromMainStore);
                 }
                 catch (Exception e) when (!token.IsCancellationRequested)
                 {

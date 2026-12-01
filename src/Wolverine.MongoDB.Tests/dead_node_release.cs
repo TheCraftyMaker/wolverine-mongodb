@@ -2,6 +2,7 @@ using MongoDB.Driver;
 using Shouldly;
 using Wolverine.ComplianceTests;
 using Wolverine.MongoDB.Internals;
+using Wolverine.Persistence.Durability;
 using Wolverine.Runtime.Agents;
 
 namespace Wolverine.MongoDB.Tests;
@@ -163,5 +164,64 @@ public class dead_node_release
             "AnyNode is not an owner and is never a release candidate");
         (await OutgoingOwnerOf(store, outgoingGloballyOwned.Id)).ShouldBe(MongoConstants.AnyNode,
             "AnyNode is not an owner and is never a release candidate");
+    }
+
+    private async Task<MongoDbMessageStore> BuildAncillaryAsync()
+    {
+        var ancillary = new MongoDbMessageStore(_fixture.Client, "sweep_ancillary", new WolverineOptions())
+        {
+            Role = MessageStoreRole.Ancillary
+        };
+        await ancillary.Admin.RebuildAsync();
+        return ancillary;
+    }
+
+    private static Task<Envelope> StoreOutgoingIn(MongoDbMessageStore store, int ownerId)
+        => StoreOutgoingOwnedBy(store, ownerId);
+
+    [Fact]
+    public async Task ancillary_store_does_not_release_rows_of_a_node_that_is_alive_in_the_main_store()
+    {
+        var ancillary = await BuildAncillaryAsync();
+        var inFlight = await StoreOutgoingIn(ancillary, 7);
+        var orphan = await StoreOutgoingIn(ancillary, 8);
+
+        // Node 7 is alive in the Main store; node 8 is gone. The ancillary database holds no node documents.
+        ValueTask<ActiveNodes> mainStoreNodes(CancellationToken _) => new(new ActiveNodes([7], 8));
+
+        await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, mainStoreNodes);
+        await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, mainStoreNodes);
+
+        (await OutgoingOwnerOf(ancillary, inFlight.Id)).ShouldBe(7);
+        (await OutgoingOwnerOf(ancillary, orphan.Id)).ShouldBe(MongoConstants.AnyNode);
+    }
+
+    [Fact]
+    public async Task ancillary_store_leaves_owners_above_the_high_water_mark_alone()
+    {
+        var ancillary = await BuildAncillaryAsync();
+        var newer = await StoreOutgoingIn(ancillary, 9);
+
+        ValueTask<ActiveNodes> mainStoreNodes(CancellationToken _) => new(new ActiveNodes([7], 8));
+
+        await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, mainStoreNodes);
+        await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, mainStoreNodes);
+
+        (await OutgoingOwnerOf(ancillary, newer.Id)).ShouldBe(9);
+    }
+
+    [Fact]
+    public async Task ancillary_store_releases_nothing_without_a_node_list_from_the_main_store()
+    {
+        var ancillary = await BuildAncillaryAsync();
+        var row = await StoreOutgoingIn(ancillary, 7);
+
+        await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None);
+        await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None);
+        ValueTask<ActiveNodes> empty(CancellationToken _) => new(new ActiveNodes([], 0));
+        await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, empty);
+        await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, empty);
+
+        (await OutgoingOwnerOf(ancillary, row.Id)).ShouldBe(7);
     }
 }

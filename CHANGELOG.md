@@ -36,6 +36,8 @@ The major version tracks Wolverine's major version.
   dropped by hand (`dropIndex("destination_1")`, `dropIndex("deliverBy_1")`) (#330).
 
 ### Fixed
+- **An Ancillary store no longer releases the rows of live nodes.** The dead-node sweep read node documents from its own database,
+  which is empty for an Ancillary store. It now takes the live node numbers from the Main store.
 - **Orphan recovery releases rows that a listener or sender refused.** Recovery hands claimed rows over one at a time. When the
   hand-off fails or the host stops, the rows not yet accepted go back to any node instead of staying owned by the live node.
 - **One failing recovery step, destination or listener no longer stops the rest of the tick.** Incoming recovery, outgoing
