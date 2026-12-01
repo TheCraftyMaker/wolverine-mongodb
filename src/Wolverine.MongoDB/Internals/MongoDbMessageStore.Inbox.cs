@@ -13,13 +13,11 @@ public partial class MongoDbMessageStore : IMessageInbox
         {
             await Incoming.InsertOneAsync(doc);
         }
-        catch (MongoWriteException e) when (e.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+        catch (MongoWriteException e) when (MongoErrors.IsDuplicateKey(e))
         {
             throw new DuplicateIncomingEnvelopeException(envelope);
         }
     }
-
-    private const int DuplicateKeyErrorCode = 11000;
 
     /// <summary>
     /// A batch store is all-or-nothing: either every envelope persists or none does.
@@ -46,7 +44,7 @@ public partial class MongoDbMessageStore : IMessageInbox
             await InTransactionAsync((s, ct) =>
                 Incoming.InsertManyAsync(s, docs, new InsertManyOptions { IsOrdered = false }, ct));
         }
-        catch (Exception e) when (isDuplicateKeyFailure(e))
+        catch (Exception e) when (MongoErrors.IsDuplicateKeyFailure(e))
         {
             // The transaction is already aborted, so nothing from this batch survives and a single
             // existence probe now yields the complete, precise duplicate list — no dependency on
@@ -89,49 +87,6 @@ public partial class MongoDbMessageStore : IMessageInbox
         var presentSet = present.ToHashSet();
         return envelopes.Where(e => presentSet.Contains(InboxIdentity(e))).ToList();
     }
-
-    /// <summary>
-    /// Recognises a duplicate-key failure across every shape the driver can surface for a failed
-    /// insert inside a session, by category or by code 11000, walking inner exceptions.
-    /// <para>
-    /// Verified against MongoDB.Driver 3.10.0 / mongo:7: an in-transaction duplicate surfaces as
-    /// <c>MongoBulkWriteException&lt;IncomingMessage&gt;</c> with a <em>single</em> write error
-    /// (<c>code=11000</c>, <c>category=DuplicateKey</c>) at the index of the first offending
-    /// document — the server fails fast, so later indexes are never attempted and the write-error
-    /// list cannot be used to enumerate duplicates. That is why the dupe list comes from a
-    /// post-abort probe instead. The remaining branches keep the classifier tolerant of other
-    /// shapes rather than dependent on this one.
-    /// </para>
-    /// <para>
-    /// Returns <c>false</c> when the exception carries <em>any</em> non-duplicate write error: a
-    /// mixed failure must surface as itself so <c>DurableReceiver.cs:718</c> pauses the listener
-    /// and runs the inbox-unavailable path instead of being reported as a duplicate.
-    /// </para>
-    /// </summary>
-    private static bool isDuplicateKeyFailure(Exception exception)
-    {
-        switch (exception)
-        {
-            case MongoBulkWriteException bulk:
-                if (bulk.WriteErrors.Any(w => !isDuplicateKey(w.Category, w.Code))) return false;
-                return bulk.WriteErrors.Any(w => isDuplicateKey(w.Category, w.Code));
-
-            case MongoWriteException write:
-                return write.WriteError is { } error && isDuplicateKey(error.Category, error.Code);
-
-            case MongoCommandException command:
-                return command.Code == DuplicateKeyErrorCode;
-
-            case AggregateException aggregate:
-                return aggregate.InnerExceptions.Any(isDuplicateKeyFailure);
-
-            default:
-                return exception.InnerException is { } inner && isDuplicateKeyFailure(inner);
-        }
-    }
-
-    private static bool isDuplicateKey(ServerErrorCategory category, int code)
-        => category == ServerErrorCategory.DuplicateKey || code == DuplicateKeyErrorCode;
 
     public async Task<bool> ExistsAsync(Envelope envelope, CancellationToken cancellation)
     {

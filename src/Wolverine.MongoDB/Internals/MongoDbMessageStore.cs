@@ -70,6 +70,7 @@ public partial class MongoDbMessageStore : IMessageStoreWithAgentSupport
         RecordDocs = _database.GetCollection<NodeRecordDocument>(MongoConstants.NodeRecordCollection);
         RestrictionDocs = _database.GetCollection<AgentRestrictionDocument>(MongoConstants.AgentRestrictionCollection);
         Counters = _database.GetCollection<NodeCounterDocument>(MongoConstants.CounterCollection);
+        Locks = _database.GetCollection<LockDocument>(MongoConstants.LockCollection);
     }
 
     public MessageStoreRole Role { get; set; } = MessageStoreRole.Main;

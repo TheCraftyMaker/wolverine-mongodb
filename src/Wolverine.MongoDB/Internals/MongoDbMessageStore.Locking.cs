@@ -4,7 +4,7 @@ namespace Wolverine.MongoDB.Internals;
 
 public partial class MongoDbMessageStore
 {
-    private IMongoCollection<LockDocument> Locks => _database.GetCollection<LockDocument>(MongoConstants.LockCollection);
+    private IMongoCollection<LockDocument> Locks { get; }
     private LockDocument? _leaderLock;
 
     private Guid NodeId => _options.UniqueNodeId;
@@ -17,8 +17,7 @@ public partial class MongoDbMessageStore
             b.Or(b.Lt(x => x.ExpiresAt, now), b.Eq(x => x.NodeId, NodeId)));
         var update = Builders<LockDocument>.Update
             .Set(x => x.NodeId, NodeId)
-            .Set(x => x.ExpiresAt, now.Add(_persistenceOptions.LockLeaseDuration))
-            .SetOnInsert(x => x.Id, lockId);
+            .Set(x => x.ExpiresAt, now.Add(_persistenceOptions.LockLeaseDuration));
 
         try
         {
@@ -31,12 +30,8 @@ public partial class MongoDbMessageStore
 
             return true;
         }
-        catch (MongoCommandException e) when (e.Code == 11000)
-        {
-            if (lockId == MongoConstants.LeaderLockId) _leaderLock = null;
-            return false;
-        }
-        catch (MongoWriteException e) when (e.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+        catch (Exception e) when (e is MongoCommandException command && MongoErrors.IsDuplicateKey(command)
+                                  || e is MongoWriteException write && MongoErrors.IsDuplicateKey(write))
         {
             if (lockId == MongoConstants.LeaderLockId) _leaderLock = null;
             return false;
@@ -50,7 +45,7 @@ public partial class MongoDbMessageStore
 
     public bool HasLeadershipLock()
     {
-        if (_leaderLock is null || _leaderLock.NodeId != NodeId) return false;
+        if (_leaderLock is null) return false;
 
         // Report leadership only while comfortably inside the lease (75%): a paused or
         // clock-skewed node must stop acting as leader BEFORE another node can take over.

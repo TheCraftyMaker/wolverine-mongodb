@@ -147,7 +147,7 @@ public partial class MongoDbMessageStore : INodeAgentPersistence
                 cancellationToken: cancellationToken);
             return true;
         }
-        catch (MongoWriteException e) when (e.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+        catch (MongoWriteException e) when (MongoErrors.IsDuplicateKey(e))
         {
             return await AssignmentDocs
                 .Find(Builders<AgentAssignmentDocument>.Filter.And(

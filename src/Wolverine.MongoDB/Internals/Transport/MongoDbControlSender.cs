@@ -54,7 +54,7 @@ internal class MongoDbControlSender : ISender, IAsyncDisposable
         {
             await _transport.Messages.InsertOneAsync(document, cancellationToken: cancellation);
         }
-        catch (MongoWriteException e) when (e.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+        catch (MongoWriteException e) when (MongoErrors.IsDuplicateKey(e))
         {
             // The retry block re-posted an envelope whose first insert did land. Nothing to do.
         }

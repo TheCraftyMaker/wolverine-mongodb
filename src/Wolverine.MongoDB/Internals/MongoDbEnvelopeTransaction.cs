@@ -60,7 +60,7 @@ public class MongoDbEnvelopeTransaction : IEnvelopeTransaction
             envelope.Status = EnvelopeStatus.Handled;
             return true;
         }
-        catch (MongoWriteException e) when (e.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+        catch (MongoWriteException e) when (MongoErrors.IsDuplicateKey(e))
         {
             // Lost a race against a concurrent delivery between the read and the insert:
             // still a duplicate, so short-circuit. The insert never committed.

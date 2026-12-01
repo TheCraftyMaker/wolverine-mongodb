@@ -163,7 +163,7 @@ public sealed class MongoDbRecurringMessageStore : IRecurringMessageStore
                 new UpdateOptions { IsUpsert = true }, token);
             return true;
         }
-        catch (MongoWriteException e) when (e.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+        catch (MongoWriteException e) when (MongoErrors.IsDuplicateKey(e))
         {
             return false;
         }

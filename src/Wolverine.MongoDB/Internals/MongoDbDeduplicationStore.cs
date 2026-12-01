@@ -110,7 +110,7 @@ public sealed class MongoDbDeduplicationStore : IDeduplicationStore, IEnvelopeAw
                 new UpdateOptions { IsUpsert = true }, cancellation);
             return true;
         }
-        catch (MongoWriteException e) when (e.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+        catch (MongoWriteException e) when (MongoErrors.IsDuplicateKey(e))
         {
             return false;
         }
