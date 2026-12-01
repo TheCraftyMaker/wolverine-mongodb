@@ -76,6 +76,14 @@ public class DeadLetterMessage
     [BsonElement("messageType")] public string? MessageType { get; set; }
     [BsonElement("receivedAt")] public string? ReceivedAt { get; set; }
     [BsonElement("sentAt")] [BsonRepresentation(BsonType.DateTime)] public DateTimeOffset? SentAt { get; set; }
+    /// <summary>
+    /// When the envelope was dead lettered. Absent on documents stored before the element existed.
+    /// </summary>
+    [BsonElement("failedAt")]
+    [BsonIgnoreIfNull]
+    [BsonRepresentation(BsonType.DateTime)]
+    public DateTimeOffset? FailedAt { get; set; }
+
     [BsonElement("scheduledTime")] [BsonRepresentation(BsonType.DateTime)] public DateTimeOffset? ScheduledTime { get; set; }
     [BsonElement("source")] public string? Source { get; set; }
     [BsonElement("exceptionType")] public string? ExceptionType { get; set; }

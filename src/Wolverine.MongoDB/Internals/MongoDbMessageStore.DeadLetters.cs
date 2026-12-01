@@ -30,6 +30,21 @@ public partial class MongoDbMessageStore : IDeadLetters
         return b.Or(b.In(x => x.EnvelopeId, list), b.And(b.In(x => x.Id, list), preSplit));
     }
 
+    /// <summary>
+    /// One bound of the time range, on the timestamp <c>RangeOn</c> names. A letter without a <c>failedAt</c>
+    /// element (stored before it existed) falls back to <c>sentAt</c> for <see cref="DeadLetterTimeField.FailedAt"/>.
+    /// </summary>
+    private static FilterDefinition<DeadLetterMessage> RangeBound(DeadLetterTimeField on, DateTimeOffset bound, bool lower)
+    {
+        var b = Builders<DeadLetterMessage>.Filter;
+        FilterDefinition<DeadLetterMessage> Compare(System.Linq.Expressions.Expression<Func<DeadLetterMessage, DateTimeOffset?>> field)
+            => lower ? b.Gte(field, bound) : b.Lte(field, bound);
+
+        return on == DeadLetterTimeField.FailedAt
+            ? b.Or(Compare(x => x.FailedAt), b.And(b.Exists(x => x.FailedAt, false), Compare(x => x.SentAt)))
+            : Compare(x => x.SentAt);
+    }
+
     private FilterDefinition<DeadLetterMessage> DlqFilter(DeadLetterEnvelopeQuery query)
     {
         var b = Builders<DeadLetterMessage>.Filter;
@@ -38,8 +53,8 @@ public partial class MongoDbMessageStore : IDeadLetters
         // and matches all documents for those envelope ids — so DiscardAsync deletes all of them
         // and ReplayAsync flags all of them, matching MessageDatabase.DeadLetterAdminService.
         if (query.MessageIds is { Length: > 0 }) return ForEnvelopeIds(query.MessageIds);
-        if (query.Range?.From.HasValue == true) filter &= b.Gte(x => x.SentAt, query.Range.From!.Value);
-        if (query.Range?.To.HasValue == true) filter &= b.Lte(x => x.SentAt, query.Range.To!.Value);
+        if (query.Range?.From.HasValue == true) filter &= RangeBound(query.RangeOn, query.Range.From!.Value, true);
+        if (query.Range?.To.HasValue == true) filter &= RangeBound(query.RangeOn, query.Range.To!.Value, false);
         if (query.ExceptionType.IsNotEmpty()) filter &= b.Eq(x => x.ExceptionType, query.ExceptionType);
         if (query.ExceptionMessage.IsNotEmpty())
             filter &= b.Regex(x => x.ExceptionMessage, new BsonRegularExpression("^" + Regex.Escape(query.ExceptionMessage!)));

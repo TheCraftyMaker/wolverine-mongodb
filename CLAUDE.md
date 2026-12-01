@@ -411,6 +411,9 @@ coercion, unlike Cosmos/RavenDb).
   stopped matching after the read is left alone. A body-less letter never matches. A compound index on `sentAt, _id` serves the
   order, and the `_id` tie-break keeps consecutive pages from repeating or skipping a letter. A page size of zero or less reads
   every match.
+- **Dead-letter time range follows `RangeOn`:** `MoveToDeadLetterStorageAsync` writes `failedAt`. A range with
+  `RangeOn = FailedAt` filters on it and uses `sentAt` for a letter that has no `failedAt` element, the same fallback as the
+  RDBMS `coalesce(failed_at, sent_at)`. `SummarizeAllAsync` takes a bare `TimeRange` and keeps filtering on `sentAt`.
 - **Scheduled-message queries carry saga id and tenant:** both live only in the serialized envelope, so each summary reads them from
   its body (`ReadEnvelopeIdentity`). A query that names a saga id goes through core's `ScheduledMessageSagaFilter`, which reads
   every match of the other criteria unpaged and then filters and pages in memory. `CancelAsync` by saga id resolves the ids first

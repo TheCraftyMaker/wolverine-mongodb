@@ -310,6 +310,8 @@ public partial class MongoDbMessageStore : IMessageInbox
             dlq = DeadLetterMessage.ForUnserializableEnvelope(envelope, exception, serializeFailure, dlqId);
         }
 
+        dlq.FailedAt = DateTimeOffset.UtcNow;
+
         // Wolverine semantics: dead letters are retained forever unless the application
         // explicitly opts into expiration. The TTL index skips documents without the field.
         if (_options.Durability.DeadLetterQueueExpirationEnabled)

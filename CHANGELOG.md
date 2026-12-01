@@ -36,6 +36,8 @@ The major version tracks Wolverine's major version.
   dropped by hand (`dropIndex("destination_1")`, `dropIndex("deliverBy_1")`) (#330).
 
 ### Fixed
+- **Dead-letter queries honour `RangeOn`.** A dead letter records `failedAt`, and a query, discard or replay with
+  `RangeOn = FailedAt` filters its range on it, using `sentAt` for a letter stored without one (#371).
 - **A node number is never issued twice after a storage reset.** `ReregisterNodeAsync` raises the node-number counter to the number it
   restores, so a node that registers afterwards gets a new one (#370).
 - **A damaged control message no longer blocks the control queue.** The listener deletes a control document whose body cannot be
