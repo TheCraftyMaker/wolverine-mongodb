@@ -36,6 +36,8 @@ The major version tracks Wolverine's major version.
   dropped by hand (`dropIndex("destination_1")`, `dropIndex("deliverBy_1")`) (#330).
 
 ### Fixed
+- **Releasing an inbox claim deletes the row.** `DeleteIncomingEnvelopeAsync` is implemented, so a message whose claim was released
+  is no longer read as handled when it is delivered again.
 - **Inbox recovery claims each row atomically.** Competing recovery passes claim incoming envelopes with one conditional update per
   row (`OwnerId == 0` and `Status == Incoming`) and keep only the rows they won. Passes that read a page in opposite orders no
   longer deadlock, and a row that a retry moved back to Scheduled is not claimed early. Releasing rows to `AnyNode` matches by id alone.

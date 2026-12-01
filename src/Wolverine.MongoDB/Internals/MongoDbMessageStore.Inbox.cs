@@ -181,6 +181,13 @@ public partial class MongoDbMessageStore : IMessageInbox
                 .Set(x => x.KeepUntil, DateTimeOffset.UtcNow.Add(_options.Durability.KeepAfterMessageHandling)));
     }
 
+    /// <summary>
+    /// Removes the inbox document outright. The interface default marks it handled, which would make
+    /// <see cref="IsHandledAsync"/> report a message that no handler completed as already handled.
+    /// </summary>
+    public Task DeleteIncomingEnvelopeAsync(Envelope envelope)
+        => Incoming.DeleteOneAsync(Builders<IncomingMessage>.Filter.Eq(x => x.Id, InboxIdentity(envelope)));
+
     public Task IncrementIncomingEnvelopeAttemptsAsync(Envelope envelope)
     {
         var id = InboxIdentity(envelope);
