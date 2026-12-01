@@ -36,6 +36,8 @@ The major version tracks Wolverine's major version.
   dropped by hand (`dropIndex("destination_1")`, `dropIndex("deliverBy_1")`) (#330).
 
 ### Fixed
+- **A node number is never issued twice after a storage reset.** `ReregisterNodeAsync` raises the node-number counter to the number it
+  restores, so a node that registers afterwards gets a new one (#370).
 - **A damaged control message no longer blocks the control queue.** The listener deletes a control document whose body cannot be
   deserialized and delivers the others, instead of failing every poll until the document expires (#369).
 - **`Store<TSaga>` and `Update<TSaga>` from a non-saga handler stop the host at startup.** Like `Delete<TSaga>` and

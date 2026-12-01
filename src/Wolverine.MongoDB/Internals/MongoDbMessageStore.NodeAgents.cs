@@ -85,17 +85,23 @@ public partial class MongoDbMessageStore : INodeAgentPersistence
 
     /// <summary>
     /// Re-persists a node document that was deleted out from under a still-live node. Unlike
-    /// <see cref="PersistAsync"/> this never touches the node-number counter: the document is written
+    /// <see cref="PersistAsync"/> this issues no new node number: the document is written
     /// with the node's existing <see cref="WolverineNode.AssignedNodeNumber"/>, <see cref="WolverineNode.Capabilities"/>
     /// and <see cref="WolverineNode.Version"/>, so the resurrected row matches the identity the process
-    /// is still using in memory (envelope ownership, capability-matched agent distribution). Upsert on
-    /// the node id; the caller restores agent assignments separately.
+    /// is still using in memory (envelope ownership, capability-matched agent distribution). The counter is
+    /// raised to at least that number, so a storage reset cannot make it issue the number a second time.
+    /// Upsert on the node id; the caller restores agent assignments separately.
     /// </summary>
-    public Task ReregisterNodeAsync(WolverineNode node, CancellationToken cancellationToken)
+    public async Task ReregisterNodeAsync(WolverineNode node, CancellationToken cancellationToken)
     {
+        await Counters.UpdateOneAsync(
+            Builders<NodeCounterDocument>.Filter.Eq(x => x.Id, MongoConstants.NodeCounterId),
+            Builders<NodeCounterDocument>.Update.Max(x => x.Count, node.AssignedNodeNumber),
+            new UpdateOptions { IsUpsert = true }, cancellationToken);
+
         var doc = NodeDocument.FromWolverineNode(node);
         doc.LastHealthCheck = DateTime.UtcNow;
-        return NodeDocs.ReplaceOneAsync(Builders<NodeDocument>.Filter.Eq(x => x.Id, node.NodeId), doc,
+        await NodeDocs.ReplaceOneAsync(Builders<NodeDocument>.Filter.Eq(x => x.Id, node.NodeId), doc,
             new ReplaceOptions { IsUpsert = true }, cancellationToken);
     }
 

@@ -12,7 +12,7 @@ namespace Wolverine.MongoDB.Tests;
 /// (<c>MarkHealthCheckAsync</c> returning <c>bool</c>, <c>ReregisterNodeAsync</c>,
 /// <c>TryClaimAssignmentAsync</c>). The generic behaviour is pinned by the inherited
 /// <c>NodePersistenceCompliance</c> suite; these facts add what only this store can promise: the
-/// node-number counter is untouched by a re-registration, the heartbeat really moves the timestamp,
+/// node-number counter never falls behind a re-registered number, the heartbeat really moves the timestamp,
 /// and the claim is a single-insert atomic step.
 /// </summary>
 [Collection("mongodb")]
@@ -86,6 +86,29 @@ public class node_reregistration
         all.Count.ShouldBe(1);
         all[0].AssignedNodeNumber.ShouldBe(number);
         all[0].Capabilities.OrderBy(x => x.ToString()).ShouldBe([new Uri("blue://"), new Uri("red://")]);
+    }
+
+    [Fact]
+    public async Task a_node_number_restored_by_reregister_is_never_issued_again()
+    {
+        await _fixture.ClearAll();
+        var store = _fixture.BuildMessageStore();
+        var ct = TestContext.Current.CancellationToken;
+
+        var running = node("running");
+        var runningNumber = await store.Nodes.PersistAsync(running, ct);
+
+        // An operator resets storage while the node continues to run.
+        await store.Admin.RebuildAsync();
+
+        // The heartbeat finds no document, so the node registers again with its number.
+        (await store.Nodes.MarkHealthCheckAsync(running, ct)).ShouldBeFalse();
+        await store.Nodes.ReregisterNodeAsync(running, ct);
+
+        var newcomerNumber = await store.Nodes.PersistAsync(node("newcomer"), ct);
+
+        newcomerNumber.ShouldNotBe(runningNumber);
+        newcomerNumber.ShouldBeGreaterThan(runningNumber);
     }
 
     [Fact]
