@@ -36,6 +36,8 @@ The major version tracks Wolverine's major version.
   dropped by hand (`dropIndex("destination_1")`, `dropIndex("deliverBy_1")`) (#330).
 
 ### Fixed
+- **A null entity id is reported as such.** `Insert<T>`, `Update<T>`, `Store<T>` and `Delete<T>` on an entity whose id member holds
+  `null` said the type had no mapped `_id` member. The error now names the identity member that has no value.
 - **Explicit `[BsonId]` on another member is refused.** When a saga or entity type carried `[BsonId]` on a member other than the
   one Wolverine resolves, the library silently moved `_id` to the resolved member. It now throws at codegen, as it does for a
   conflicting registered class map.

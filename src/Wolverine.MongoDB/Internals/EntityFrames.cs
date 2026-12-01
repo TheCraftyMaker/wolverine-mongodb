@@ -224,13 +224,20 @@ public static class MongoEntityOperations
     /// <para>Deliberately unchanged by the identity-agreement fix: every caller reaches this only via
     /// <see cref="entityCollection{T}"/>, which has already aligned the class map, so the driver's
     /// mapped id member <i>is</i> Wolverine's resolved identity member. The read filters and this write
-    /// side therefore agree by construction. The throw stays as a backstop and is unreachable in
-    /// practice — alignment fails loudly first.</para>
+    /// side therefore agree by construction. A missing id member is a backstop, because alignment fails
+    /// loudly first; an id member that holds <c>null</c> is a real caller error and is reported by name.</para>
     /// </summary>
     private static object IdOf<T>(T entity)
-        => BsonClassMap.LookupClassMap(typeof(T)).IdMemberMap?.Getter(entity)
-           ?? throw new InvalidOperationException(
-               $"{typeof(T).FullNameInCode()} has no mapped _id member; generic MongoDB persistence requires an Id member.");
+    {
+        var idMemberMap = BsonClassMap.LookupClassMap(typeof(T)).IdMemberMap
+            ?? throw new InvalidOperationException(
+                $"{typeof(T).FullNameInCode()} has no mapped _id member; generic MongoDB persistence requires an Id member.");
+
+        return idMemberMap.Getter(entity)
+            ?? throw new InvalidOperationException(
+                $"{typeof(T).FullNameInCode()} has no value in its identity member '{idMemberMap.MemberName}'; " +
+                "set it before the document is stored or deleted.");
+    }
 }
 
 /// <summary>
