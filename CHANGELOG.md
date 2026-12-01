@@ -36,6 +36,8 @@ The major version tracks Wolverine's major version.
   dropped by hand (`dropIndex("destination_1")`, `dropIndex("deliverBy_1")`) (#330).
 
 ### Fixed
+- **A damaged dead-letter body no longer blocks all dead-letter replay.** A replayable letter whose body does not deserialize
+  is logged and unflagged, like a letter without a body, so the other letters replay.
 - **A saga `NotFound` handler commits its writes.** Its session writes and the messages it cascades were part of a transaction
   that nothing committed, so they were lost without an error. Saga chains now commit after the `NotFound` branch too.
 - **An Ancillary store no longer releases the rows of live nodes.** The dead-node sweep read node documents from its own database,

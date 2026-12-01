@@ -61,7 +61,7 @@ public class MongoDbDurabilityAgent : IAgent
             {
                 await runRecoveryStepAsync("incoming recovery", () => _parent.RecoverOrphanedIncomingAsync(_runtime, token), token);
                 await runRecoveryStepAsync("outgoing recovery", () => _parent.RecoverOrphanedOutgoingAsync(_runtime, token), token);
-                await runRecoveryStepAsync("dead-letter replay", () => _parent.ReplayDeadLettersAsync(token), token);
+                await runRecoveryStepAsync("dead-letter replay", () => _parent.ReplayDeadLettersAsync(token, _logger), token);
 
                 await timer.WaitForNextTickAsync(token);
             }

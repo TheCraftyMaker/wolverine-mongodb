@@ -22,8 +22,14 @@ public partial class MongoDbMessageStore
     /// <c>MoveReplayableErrorMessagesToIncomingOperation</c>; called from the durability agent's
     /// recovery loop so flagging a dead letter replayable actually re-delivers it.
     /// </summary>
-    internal async Task ReplayDeadLettersAsync(CancellationToken token)
+    internal async Task ReplayDeadLettersAsync(CancellationToken token, ILogger? logger = null)
     {
+        async Task unflagAsync(DeadLetterMessage doc) =>
+            await DeadLetterDocs.UpdateOneAsync(
+                Builders<DeadLetterMessage>.Filter.Eq(x => x.Id, doc.Id),
+                Builders<DeadLetterMessage>.Update.Set(x => x.Replayable, false),
+                cancellationToken: token);
+
         var replayable = await DeadLetterDocs
             .Find(Builders<DeadLetterMessage>.Filter.Eq(x => x.Replayable, true))
             .Limit(_options.Durability.RecoveryBatchSize)
@@ -37,14 +43,23 @@ public partial class MongoDbMessageStore
             {
                 // A poison dead letter without a serialized body cannot be replayed.
                 // Unflag it (instead of failing every tick) and leave it queryable.
-                await DeadLetterDocs.UpdateOneAsync(
-                    Builders<DeadLetterMessage>.Filter.Eq(x => x.Id, doc.Id),
-                    Builders<DeadLetterMessage>.Update.Set(x => x.Replayable, false),
-                    cancellationToken: token);
+                await unflagAsync(doc);
                 continue;
             }
 
-            var envelope = EnvelopeSerializer.Deserialize(doc.Body);
+            Envelope envelope;
+            try
+            {
+                envelope = EnvelopeSerializer.Deserialize(doc.Body);
+            }
+            catch (Exception e) when (!token.IsCancellationRequested)
+            {
+                // A damaged body fails the same way on every tick and would stop every other letter.
+                logger?.LogError(e, "Dead letter {Id} has a body that does not deserialize and is no longer replayable", doc.Id);
+                await unflagAsync(doc);
+                continue;
+            }
+
             envelope.Status = EnvelopeStatus.Incoming;
             envelope.OwnerId = MongoConstants.AnyNode;
             toReplay.Add((doc, envelope));

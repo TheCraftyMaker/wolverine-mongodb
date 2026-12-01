@@ -154,4 +154,38 @@ public class dead_letter_replay
         var doc = await dlqCollection.Find(FilterDefinition<DeadLetterMessage>.Empty).SingleAsync(TestContext.Current.CancellationToken);
         doc.Replayable.ShouldBeFalse();
     }
+
+    [Fact]
+    public async Task one_undeserializable_replayable_dead_letter_does_not_block_the_others()
+    {
+        await _fixture.ClearAll();
+        var store = _fixture.BuildMessageStore();
+        var token = TestContext.Current.CancellationToken;
+
+        async Task<Envelope> deadLetterFlaggedReplayable()
+        {
+            var letter = ObjectMother.Envelope();
+            letter.Destination = new Uri("local://replay");
+            await store.Inbox.StoreIncomingAsync(letter);
+            await store.Inbox.MoveToDeadLetterStorageAsync(letter, new InvalidOperationException("boom"));
+            await store.DeadLetters.ReplayAsync(new DeadLetterEnvelopeQuery { MessageIds = [letter.Id] }, token);
+            return letter;
+        }
+
+        var poison = await deadLetterFlaggedReplayable();
+        await store.DeadLetterDocs.UpdateOneAsync(
+            Builders<DeadLetterMessage>.Filter.Eq(x => x.EnvelopeId, poison.Id),
+            Builders<DeadLetterMessage>.Update.Set(x => x.Body, new byte[] { 1, 2, 3 }),
+            cancellationToken: token);
+        var good = await deadLetterFlaggedReplayable();
+
+        await store.ReplayDeadLettersAsync(token);
+
+        (await store.Admin.AllIncomingAsync()).Select(x => x.Id).ShouldContain(good.Id);
+
+        // The damaged letter stays queryable but is no longer flagged, so later ticks skip it.
+        var damaged = await store.DeadLetterDocs
+            .Find(Builders<DeadLetterMessage>.Filter.Eq(x => x.EnvelopeId, poison.Id)).SingleAsync(token);
+        damaged.Replayable.ShouldBeFalse();
+    }
 }
