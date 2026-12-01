@@ -339,7 +339,9 @@ coercion, unlike Cosmos/RavenDb).
   **Escape hatch:** `MongoDbPersistenceOptions.MapSagaCollection`/`MapEntityCollection`. Saga mappings must keep the `wolverine_saga_`
   prefix because `MongoDbMessageStore.Admin.cs`'s sweep is prefix-coupled (both sides now share
   `MongoCollectionNaming.IsSagaCollectionName`, so they cannot drift); entity mappings are barred from that prefix and from the nine
-  system collection names. Like upstream RDBMS — which registers a `SagaTableDefinition` with the user's table name and reads it back on
+  system collection names. A mapping is also refused for an open generic type (mappings match the exact `Type`), for a
+  name whose `<database>.<collection>` namespace exceeds 255 UTF-8 bytes (checked in `ApplyMappings`, where the database name is known),
+  and for the lowercase `system.` prefix (the server accepts `System.`, so the check is case-sensitive). Like upstream RDBMS — which registers a `SagaTableDefinition` with the user's table name and reads it back on
   the runtime path (`MessageDatabase.RegisterSagaDefinition` and `SagaDefinitionFor`, `MessageDatabase.cs:702-715`) — the mapping here is
   honoured by the frames, `MongoDbSagaStoreDiagnostics` and the admin sweep alike. **Process-global state, scoped by database:** both the
   mapping map and the claim registry are `static` (the runtime accessors are `static` and receive only an `IMongoDatabase`; threading

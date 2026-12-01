@@ -36,6 +36,9 @@ The major version tracks Wolverine's major version.
   dropped by hand (`dropIndex("destination_1")`, `dropIndex("deliverBy_1")`) (#330).
 
 ### Fixed
+- **Collection mappings are validated against MongoDB's own rules.** `MapEntityCollection` and `MapSagaCollection` refuse an open
+  generic type, whose mapping could never apply. A name that makes `<database>.<collection>` exceed 255 bytes is refused when
+  `UseMongoDbPersistence` applies the mappings. A name that starts with `System.` is no longer refused, because the server accepts it.
 - **A driver-made class map is no longer blamed on the application.** When code used a saga or entity type before Wolverine aligned
   its identity member, the driver had already registered a map without an id member. The error now says so and names the remedies.
 - **A null entity id is reported as such.** `Insert<T>`, `Update<T>`, `Store<T>` and `Delete<T>` on an entity whose id member holds

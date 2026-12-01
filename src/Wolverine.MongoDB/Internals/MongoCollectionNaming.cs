@@ -93,6 +93,8 @@ internal static class MongoCollectionNaming
     /// </summary>
     private static readonly Lock _mappingLock = new();
 
+    private const int MaxNamespaceBytes = 255;
+
     private static readonly HashSet<string> _reservedNames = new(StringComparer.Ordinal)
     {
         MongoConstants.IncomingCollection,
@@ -122,9 +124,20 @@ internal static class MongoCollectionNaming
     /// <c>MongoDbPersistenceOptions.Map*Collection</c> setters so a bad name fails at configuration
     /// time, next to the mistake, rather than at host start.
     /// </summary>
-    /// <exception cref="ArgumentException">The name is empty, illegal for MongoDB, or reserved.</exception>
+    /// <exception cref="ArgumentException">
+    /// The type is an open generic, or the name is empty, illegal for MongoDB, or reserved.
+    /// </exception>
     internal static void ValidateMappedName(Type type, string collectionName, bool isSaga)
     {
+        if (type.IsGenericTypeDefinition)
+        {
+            throw new ArgumentException(
+                $"{type.FullNameInCode()} is an open generic type, and a mapping is looked up by the exact " +
+                "type, so it would never apply. Map each closed construction instead, for example " +
+                "MapEntityCollection(typeof(Box<int>), ...).",
+                nameof(type));
+        }
+
         if (string.IsNullOrWhiteSpace(collectionName))
         {
             throw new ArgumentException(
@@ -140,7 +153,7 @@ internal static class MongoCollectionNaming
                 nameof(collectionName));
         }
 
-        if (collectionName.StartsWith("system.", StringComparison.OrdinalIgnoreCase))
+        if (collectionName.StartsWith("system.", StringComparison.Ordinal))
         {
             throw new ArgumentException(
                 $"'{collectionName}' is not a legal MongoDB collection name (mapped for " +
@@ -176,6 +189,22 @@ internal static class MongoCollectionNaming
                 "Wolverine's own inbox/outbox/node state.",
                 nameof(collectionName));
         }
+    }
+
+    /// <summary>
+    /// MongoDB limits the namespace <c>&lt;database&gt;.&lt;collection&gt;</c> to 255 bytes of UTF-8, and
+    /// the database name is only known once the mappings are applied.
+    /// </summary>
+    private static void ValidateNamespaceLength(Type type, string databaseName, string collectionName)
+    {
+        var bytes = Encoding.UTF8.GetByteCount(databaseName) + 1 + Encoding.UTF8.GetByteCount(collectionName);
+        if (bytes <= MaxNamespaceBytes) return;
+
+        throw new ArgumentException(
+            $"'{collectionName}' is not a legal MongoDB collection name (mapped for {type.FullNameInCode()}): " +
+            $"the namespace '{databaseName}.{collectionName}' is {bytes} bytes, and MongoDB allows at most " +
+            $"{MaxNamespaceBytes}.",
+            nameof(collectionName));
     }
 
     /// <summary>
@@ -219,6 +248,7 @@ internal static class MongoCollectionNaming
                 var mapping = pair.Value;
 
                 ValidateMappedName(type, mapping.CollectionName, mapping.IsSaga);
+                ValidateNamespaceLength(type, databaseName, mapping.CollectionName);
 
                 if (namesInSet.TryGetValue(mapping.CollectionName, out var sibling))
                 {
