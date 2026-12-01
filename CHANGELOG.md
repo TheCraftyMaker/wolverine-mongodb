@@ -36,6 +36,9 @@ The major version tracks Wolverine's major version.
   dropped by hand (`dropIndex("destination_1")`, `dropIndex("deliverBy_1")`) (#330).
 
 ### Fixed
+- **Batch inbox store reports a vanished duplicate.** When the row behind a duplicate-key failure was deleted before the
+  existence probe, the batch `StoreIncomingAsync` rethrew the raw driver exception. It now throws
+  `DuplicateIncomingEnvelopeException` for the whole batch.
 - **Dead-letter queries honour `RangeOn`.** A dead letter records `failedAt`, and a query, discard or replay with
   `RangeOn = FailedAt` filters its range on it, using `sentAt` for a letter stored without one (#371).
 - **A node number is never issued twice after a storage reset.** `ReregisterNodeAsync` raises the node-number counter to the number it

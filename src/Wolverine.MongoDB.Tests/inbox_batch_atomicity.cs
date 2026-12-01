@@ -1,4 +1,5 @@
 using MongoDB.Driver;
+using MongoDB.Driver.Core.Events;
 using Shouldly;
 using Wolverine.ComplianceTests;
 using Wolverine.MongoDB.Internals;
@@ -103,6 +104,40 @@ public class inbox_batch_atomicity
 
         ex.Duplicates.Select(x => x.Id).ShouldContain(repeated.Id);
         (await store.Admin.AllIncomingAsync()).Count.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task duplicate_row_gone_before_the_probe_still_surfaces_as_a_duplicate()
+    {
+        var plain = _fixture.BuildMessageStore();
+        await plain.Admin.RebuildAsync();
+
+        var existing = freshEnvelope();
+        await plain.Inbox.StoreIncomingAsync(existing);
+
+        // Deletes the conflicting row as the post-abort probe starts, as the keepUntil TTL
+        // reaper or a dead-letter move would.
+        var armed = false;
+        var settings = MongoClientSettings.FromConnectionString(_fixture.ConnectionString);
+        settings.ClusterConfigurator = cluster => cluster.Subscribe<CommandStartedEvent>(e =>
+        {
+            if (armed && e.CommandName == "find" && e.Command["find"].AsString == MongoConstants.IncomingCollection)
+            {
+                armed = false;
+                plain.Incoming.DeleteOne(Builders<IncomingMessage>.Filter.Eq(x => x.Id, existing.Id.ToString()));
+            }
+        });
+        var store = new MongoDbMessageStore(new MongoClient(settings), AppFixture.DatabaseName, new WolverineOptions());
+
+        var fresh = freshEnvelope();
+        armed = true;
+
+        var ex = await Should.ThrowAsync<Exception>(
+            () => store.Inbox.StoreIncomingAsync((IReadOnlyList<Envelope>)[existing, fresh]));
+
+        var duplicate = ex.ShouldBeOfType<DuplicateIncomingEnvelopeException>();
+        duplicate.Duplicates.Count.ShouldBe(2);
+        (await countByEnvelopeIdAsync(plain, [fresh.Id])).ShouldBe(0);
     }
 
     [Fact]

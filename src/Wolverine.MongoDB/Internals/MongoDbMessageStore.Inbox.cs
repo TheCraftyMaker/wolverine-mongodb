@@ -65,9 +65,10 @@ public partial class MongoDbMessageStore : IMessageInbox
                     .ToList();
             }
 
-            // DuplicateIncomingEnvelopeException must never be constructed empty, and a genuinely
-            // unexplained failure has to surface as itself.
-            if (dupes.Count == 0) throw;
+            // The conflicting row can be gone before the probe ran (the keepUntil TTL reaper or a
+            // dead-letter move deleted it), leaving no identifiable duplicate. The receiver re-posts
+            // each envelope on its own after this exception, which sorts out the batch, so report all.
+            if (dupes.Count == 0) dupes = envelopes.ToList();
             throw new DuplicateIncomingEnvelopeException(dupes);
         }
     }
