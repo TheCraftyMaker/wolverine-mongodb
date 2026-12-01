@@ -110,11 +110,28 @@ internal class MongoDbControlListener : IListener
 
         if (documents.Count == 0) return;
 
-        var envelopes = documents.Select(d => EnvelopeSerializer.Deserialize(d.Body)).ToArray();
+        var envelopes = new List<Envelope>(documents.Count);
+        var damaged = new List<Envelope>();
+        foreach (var document in documents)
+        {
+            try
+            {
+                envelopes.Add(EnvelopeSerializer.Deserialize(document.Body));
+            }
+            catch (Exception e)
+            {
+                // A body that cannot be read would be returned by every poll until it expires, and would hold back
+                // every message behind it. Delete it and carry on with the rest.
+                _logger.LogError(e, "Discarding the control message {MessageId} for node {NodeId}: its body cannot be deserialized",
+                    document.Id, _transport.Options.UniqueNodeId);
+                damaged.Add(new Envelope { Id = document.Id });
+            }
+        }
 
         // The buffered receiver acknowledges every envelope on receipt, so one delete for the whole batch is
         // the acknowledgement.
-        await _receiver.ReceivedAsync(this, envelopes);
-        await _transport.DeleteEnvelopesAsync(envelopes.ToList());
+        if (envelopes.Count > 0) await _receiver.ReceivedAsync(this, envelopes.ToArray());
+        envelopes.AddRange(damaged);
+        await _transport.DeleteEnvelopesAsync(envelopes);
     }
 }
