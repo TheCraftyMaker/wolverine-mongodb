@@ -283,9 +283,10 @@ coercion, unlike Cosmos/RavenDb).
   `Id`-keyed type whether the member is declared on the type or inherited (i.e. every consumer that worked before 1.0.1, byte-identical)
   and every `[BsonId]`-annotated type. Only when the driver disagrees does it register one additive per-type `BsonClassMap` (`AutoMap()` +
   `MapIdMember(resolvedMember)`); the driver's `Freeze()` then normalizes that member's element name to `_id`, so the frames' `Eq("_id",
-  …)` filters and the written documents agree. Three misconfigurations throw a precise `InvalidOperationException` instead of corrupting
+  …)` filters and the written documents agree. Four misconfigurations throw a precise `InvalidOperationException` instead of corrupting
   or deferring: a class map already registered for the type naming a different id member (the app owns its own maps — we only assert
-  agreement); an identity member declared on a **base** type, which the driver refuses to map from the subclass's map (remedy: `[BsonId]`
+  agreement); an explicit `[BsonId]` on a different member of the type itself (moving `_id` would orphan stored documents);
+  an identity member declared on a **base** type, which the driver refuses to map from the subclass's map (remedy: `[BsonId]`
   on it, or register a class map for the declaring type — either fixes every subclass at once); and a **different**, base-declared member
   already occupying `_id`, which would otherwise register cleanly and then fail on the type's first write. Called at codegen time from
   every saga/entity frame constructor **and** at runtime from the `MongoSagaOperations`/`MongoEntityOperations` collection accessors — the

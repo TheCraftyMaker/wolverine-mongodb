@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Reflection;
 using JasperFx.Core.Reflection;
 using MongoDB.Bson.Serialization;
+using MongoDB.Bson.Serialization.Attributes;
 using Wolverine.Persistence.Sagas;
 
 namespace Wolverine.MongoDB.Internals;
@@ -20,7 +21,7 @@ namespace Wolverine.MongoDB.Internals;
 /// <para><b>Minimal mutation.</b> The BSON registry is left completely untouched whenever the
 /// driver's own conventions already resolve the same member — every <c>Id</c>-keyed type <i>whether
 /// that member is declared on the type or inherited</i> (i.e. every consumer that worked before this
-/// fix, byte-identical), and every <c>[BsonId]</c>-annotated type at any level. Agreement is decided
+/// fix, byte-identical), and every <c>[BsonId]</c>-annotated type whose annotated member is the one Wolverine resolves. Agreement is decided
 /// by <see cref="driverIdMember"/>'s base-chain walk, <b>not</b> by a single unfrozen
 /// <c>AutoMap()</c> of the document type: <c>AutoMap</c> maps only a class's own declared members, so
 /// that reports nothing for an identity member declared on a base class — which is the shape of every
@@ -30,10 +31,11 @@ namespace Wolverine.MongoDB.Internals;
 /// registration this library forswears: no serializer, no convention, no convention pack, and no
 /// behavior change for any type Wolverine does not persist.</para>
 ///
-/// <para><b>Two shapes it refuses instead of aligning</b>, both caught at codegen: an identity member
-/// declared on a <b>base</b> type (the driver will not let a subclass's map claim it), and a
+/// <para><b>Three shapes it refuses instead of aligning</b>, all caught at codegen: an identity member
+/// declared on a <b>base</b> type (the driver will not let a subclass's map claim it), a
 /// different, base-declared member already occupying <c>_id</c> (mapping ours would register cleanly
-/// and then fail on the type's first write). Each throws with the verified remedies named.</para>
+/// and then fail on the type's first write), and an explicit <c>[BsonId]</c> on a different member of
+/// the type itself (moving <c>_id</c> would orphan stored documents). Each throws with the remedies named.</para>
 ///
 /// <para><b>Element naming.</b> Do not call <c>SetElementName("_id")</c>. <c>MapIdMember</c> leaves the
 /// member map's element name as the member's own name; the driver rewrites it to <c>_id</c> during
@@ -157,6 +159,13 @@ internal static class MongoIdentityMapping
             throw conflictingInheritedId(documentType, idMember, driverIdMap);
         }
 
+        // The application chose a different member of this very type with [BsonId]. Re-pointing _id would
+        // make every existing document unreadable, so assert agreement like for a registered class map.
+        if (driverIdMap != null && driverIdMap.MemberInfo.IsDefined(typeof(BsonIdAttribute), inherit: true))
+        {
+            throw explicitBsonIdDisagrees(documentType, idMember, driverIdMap);
+        }
+
         // The probe is brand new and unfrozen, so this can never hit the driver's
         // "class map has been frozen and no further changes are allowed" error.
         var probe = new BsonClassMap(documentType);
@@ -249,6 +258,15 @@ internal static class MongoIdentityMapping
             $"{conflicting.FullNameInCode()}.{driverIdMap.MemberName}), or " +
             $"rename '{idMember.Name}' so Wolverine resolves the inherited member instead.");
     }
+
+    private static InvalidOperationException explicitBsonIdDisagrees(
+        Type documentType, MemberInfo idMember, BsonMemberMap driverIdMap)
+        => new(
+            $"{documentType.FullNameInCode()} carries [BsonId] on '{driverIdMap.MemberName}', but Wolverine " +
+            $"resolved '{idMember.Name}' as the identity member for MongoDB persistence. Mapping " +
+            $"'{idMember.Name}' as _id would make documents already stored under '{driverIdMap.MemberName}' " +
+            $"unreadable. Align them by moving [BsonId] to '{idMember.Name}', or by putting " +
+            $"[SagaIdentity] on '{driverIdMap.MemberName}'.");
 
     private static void assertRegisteredMapAgrees(Type documentType, MemberInfo idMember)
     {

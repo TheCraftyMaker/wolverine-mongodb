@@ -50,6 +50,24 @@ public class identity_mapping_helper
         BsonClassMap.IsClassMapRegistered(typeof(HelperBsonIdDoc)).ShouldBeFalse();
     }
 
+    // ── an explicit [BsonId] on a different member of the same type → precise throw ───
+
+    [Fact]
+    public void bson_id_on_a_member_wolverine_did_not_resolve_throws_and_registers_nothing()
+    {
+        BsonClassMap.IsClassMapRegistered(typeof(HelperExplicitBsonIdDoc)).ShouldBeFalse();
+
+        // The application keyed the type on Number with [BsonId]; Wolverine resolves
+        // HelperExplicitBsonIdDocId ({TypeName}Id). Moving _id would orphan every existing document.
+        var ex = Should.Throw<InvalidOperationException>(
+            () => MongoIdentityMapping.EnsureIdMember(typeof(HelperExplicitBsonIdDoc)));
+
+        ex.Message.ShouldContain(nameof(HelperExplicitBsonIdDoc));
+        ex.Message.ShouldContain($"'{nameof(HelperExplicitBsonIdDoc.Number)}'");
+        ex.Message.ShouldContain($"'{nameof(HelperExplicitBsonIdDoc.HelperExplicitBsonIdDocId)}'");
+        BsonClassMap.IsClassMapRegistered(typeof(HelperExplicitBsonIdDoc)).ShouldBeFalse();
+    }
+
     // ── row 8: a registered map naming a different id member → precise throw ──────────
 
     [Fact]
@@ -239,6 +257,12 @@ public class HelperBsonIdDoc
 {
     [BsonId] public string HelperBsonIdDocId { get; set; } = string.Empty;
     public string Note { get; set; } = string.Empty;
+}
+
+public class HelperExplicitBsonIdDoc
+{
+    [BsonId] public string Number { get; set; } = string.Empty;
+    public Guid HelperExplicitBsonIdDocId { get; set; }
 }
 
 public class HelperConflictDoc
