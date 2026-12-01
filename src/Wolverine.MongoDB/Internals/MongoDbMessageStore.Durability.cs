@@ -205,7 +205,7 @@ public partial class MongoDbMessageStore
 
             try
             {
-                await recoverIncomingForListenerAsync(runtime, new Uri(listenerStr));
+                await recoverIncomingForListenerAsync(runtime, new Uri(listenerStr), token);
             }
             catch (Exception e) when (!token.IsCancellationRequested)
             {
@@ -216,7 +216,7 @@ public partial class MongoDbMessageStore
         }
     }
 
-    private async Task recoverIncomingForListenerAsync(IWolverineRuntime runtime, Uri listener)
+    private async Task recoverIncomingForListenerAsync(IWolverineRuntime runtime, Uri listener, CancellationToken token)
     {
         var circuit = runtime.Endpoints.FindListenerCircuit(listener);
         if (circuit is null || circuit.Status != ListeningStatus.Accepting)
@@ -229,9 +229,37 @@ public partial class MongoDbMessageStore
         // TryClaimIncomingAsync returns only the rows this node won. Each claim re-asserts Status == Incoming, so a row
         // rescheduled for retry since the page was read is left alone instead of running before its delay.
         var claimed = await TryClaimIncomingAsync(nodeNumber, envelopes);
-        if (claimed.Count > 0)
+
+        // One envelope at a time: a failure or a stop part way through must release only the rows the listener never
+        // took. Releasing a row it already took would let another node run it a second time.
+        for (var i = 0; i < claimed.Count; i++)
         {
-            await circuit.EnqueueDirectlyAsync(claimed);
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                await circuit.EnqueueDirectlyAsync([claimed[i]]);
+            }
+            catch
+            {
+                // This node owns these rows now, and no recovery path releases a row that a live node owns.
+                await releaseUnacceptedIncomingAsync(runtime, listener, claimed.Skip(i).ToList());
+                throw;
+            }
+        }
+    }
+
+    private async Task releaseUnacceptedIncomingAsync(IWolverineRuntime runtime, Uri listener,
+        IReadOnlyList<Envelope> envelopes)
+    {
+        try
+        {
+            await ReassignIncomingAsync(MongoConstants.AnyNode, envelopes);
+        }
+        catch (Exception e)
+        {
+            runtime.LoggerFactory.CreateLogger<MongoDbMessageStore>().LogError(e,
+                "Error trying to release {Count} un-enqueued incoming envelopes for {Listener} back to any node",
+                envelopes.Count, listener);
         }
     }
 
@@ -455,9 +483,48 @@ public partial class MongoDbMessageStore
             won = good.Where(e => claimedIds.Contains(e.Id)).ToArray();
         }
 
-        foreach (var envelope in won)
+        // The first row left is the one whose hand-off is in doubt. A failure may leave it with the sender, so only the
+        // rows after it are released; a stop before the hand-off began releases it too.
+        for (var i = 0; i < won.Length; i++)
         {
-            await sendingAgent.EnqueueOutgoingAsync(envelope);
+            var handoffStarted = false;
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                handoffStarted = true;
+                await sendingAgent.EnqueueOutgoingAsync(won[i]);
+            }
+            catch
+            {
+                // This node owns these rows now, and no recovery path releases a row that a live node owns.
+                await releaseUnsentOutgoingAsync(runtime, destination, nodeNumber,
+                    won.Skip(handoffStarted ? i + 1 : i).Select(e => e.Id).ToList());
+                throw;
+            }
+        }
+    }
+
+    private async Task releaseUnsentOutgoingAsync(IWolverineRuntime runtime, Uri destination, int nodeNumber,
+        IReadOnlyList<Guid> ids)
+    {
+        if (ids.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await Outgoing.UpdateManyAsync(
+                Builders<OutgoingMessage>.Filter.And(
+                    Builders<OutgoingMessage>.Filter.In(x => x.Id, ids),
+                    Builders<OutgoingMessage>.Filter.Eq(x => x.OwnerId, nodeNumber)),
+                Builders<OutgoingMessage>.Update.Set(x => x.OwnerId, MongoConstants.AnyNode));
+        }
+        catch (Exception e)
+        {
+            runtime.LoggerFactory.CreateLogger<MongoDbMessageStore>().LogError(e,
+                "Error trying to release {Count} unsent outgoing envelopes for {Destination} back to any node",
+                ids.Count, destination);
         }
     }
 }
