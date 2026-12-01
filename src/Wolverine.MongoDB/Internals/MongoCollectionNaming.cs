@@ -67,7 +67,7 @@ internal readonly record struct MongoCollectionMapping(string CollectionName, bo
 /// <para><b>Reserved names.</b> Saga mappings must keep the <see cref="MongoConstants.SagaCollectionPrefix"/>
 /// prefix, because <c>IMessageStoreAdmin.ClearAllAsync</c>/<c>RebuildAsync</c> sweep saga collections by
 /// that prefix (<c>MongoDbMessageStore.Admin.cs</c>) — a saga moved outside it would silently stop being
-/// cleared. Entity names must stay <i>outside</i> that prefix and off the nine Wolverine system
+/// cleared. Entity names must stay <i>outside</i> that prefix and off the twelve Wolverine system
 /// collections, for the mirror-image reason: an entity inside the prefix would have its application data
 /// dropped by every <c>RebuildAsync</c>, and an entity on a system name would interleave documents with
 /// Wolverine's own state.</para>

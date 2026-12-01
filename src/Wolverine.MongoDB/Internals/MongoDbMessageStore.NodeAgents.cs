@@ -168,7 +168,7 @@ public partial class MongoDbMessageStore : INodeAgentPersistence
     // sits outside the Agents.TryGetValue guard). This scoping is a hard requirement rather than
     // defence in depth: core carries a removeAssignment: false path (NodeAgentController.cs:511,
     // called from Reconcile.cs:176) because an unscoped delete let a leader read the agent as
-    // unassigned and place it again, starting a duplicate. Every provider now filters on both, the
+    // unassigned and place it again, starting a duplicate. Every provider filters on both, the
     // five SQL ones on id and node_id, RavenDb and Cosmos on a NodeId comparison added for GH-4407;
     // a mismatch is a silent no-op everywhere. Do NOT node-scope the writes above — their unscoped upsert IS how ownership
     // transfers, and the NodePersistenceCompliance assignment facts depend on it.

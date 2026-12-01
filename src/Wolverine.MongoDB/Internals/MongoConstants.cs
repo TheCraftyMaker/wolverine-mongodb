@@ -46,9 +46,10 @@ public static class MongoConstants
     // entity type, named by the lowercased type name and DELIBERATELY un-prefixed. Entity
     // collections are application-owned state, not Wolverine system collections, so prefixing
     // (wolverine_entity_todo) would be misleading and non-idiomatic. The frame helpers
-    // (MongoEntityOperations) and any test/demo direct readers MUST resolve the name through this
-    // method — never a hard-coded literal — so the write and read sides stay coupled. Because the
-    // name is un-prefixed, ClearAllAsync's "wolverine_saga_" sweep never touches entity collections.
+    // (MongoEntityOperations) resolve the name through MongoCollectionNaming, which layers mappings
+    // over this default. Test and demo direct readers should not hard-code the literal either, so the
+    // write and read sides stay coupled. Because the name is un-prefixed, ClearAllAsync's
+    // "wolverine_saga_" sweep never touches entity collections.
     /// <summary>
     /// The <b>default</b> collection name for a generic (non-saga) entity type: the lowercased simple
     /// type name, deliberately un-prefixed.

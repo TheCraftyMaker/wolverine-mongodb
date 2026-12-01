@@ -47,7 +47,7 @@ public partial class MongoDbMessageStore : IMessageInbox
         catch (Exception e) when (MongoErrors.IsDuplicateKeyFailure(e))
         {
             // The transaction is already aborted, so nothing from this batch survives and a single
-            // existence probe now yields the complete, precise duplicate list — no dependency on
+            // existence probe yields the complete, precise duplicate list — no dependency on
             // which exception shape the driver surfaced, or on how much the fail-fast server
             // managed to report.
             var dupes = await probeForExistingAsync(envelopes);

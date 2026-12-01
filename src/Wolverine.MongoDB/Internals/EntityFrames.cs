@@ -23,7 +23,7 @@ namespace Wolverine.MongoDB.Internals;
 ///
 /// <para>Unlike the saga helpers, plain entities carry no <c>Saga.Version</c>,
 /// so writes are last-write-wins <b>upserts</b> with <b>no optimistic concurrency</b> (Cosmos/RavenDb
-/// parity; D6 LD2). Apps that need document concurrency control use the repository +
+/// parity). Apps that need document concurrency control use the repository +
 /// <see cref="IClientSessionHandle"/> pattern, not this surface.</para>
 /// </summary>
 public static class MongoEntityOperations
@@ -92,7 +92,7 @@ public static class MongoEntityOperations
 
     /// <summary>
     /// Upsert an entity document within the session/transaction — the single write path for the
-    /// <c>Insert</c>/<c>Update</c>/<c>Store</c> storage actions (D6 LD2: upsert-for-all, no OCC).
+    /// <c>Insert</c>/<c>Update</c>/<c>Store</c> storage actions (upsert for all three, no optimistic concurrency).
     /// <c>Insert&lt;T&gt;</c> deliberately upserts rather than <c>InsertOneAsync</c> so a redelivered
     /// message re-upserts the same document instead of throwing a duplicate-key error — the friendlier
     /// behavior for the at-least-once inbox. (Sagas keep <c>InsertOneAsync</c>'s duplicate-key guard as
@@ -155,7 +155,7 @@ public static class MongoEntityOperations
     /// runs against. Plain entities go through <see cref="entityCollection{T}"/>; a <see cref="Saga"/>
     /// subclass lives in its <c>wolverine_saga_*</c> collection, so reading it as an entity would scan an
     /// un-prefixed collection that is never written. Reads carry no version guard, so pointing them at
-    /// the saga collection is safe — it is the write paths that reject sagas (LD4). The reads never filter
+    /// the saga collection is safe — it is the write paths that reject sagas. The reads never filter
     /// on <c>_id</c>, so an entity type with no identity member is allowed here, unlike in
     /// <see cref="entityCollection{T}"/>.
     /// </summary>
@@ -221,7 +221,7 @@ public static class MongoEntityOperations
     /// explicitly <b>not</b> Cosmos's <c>entity.ToString()</c> hack, which would be wrong for a POCO
     /// whose <c>ToString()</c> is its type name.
     ///
-    /// <para>Deliberately unchanged by the identity-agreement fix: every caller reaches this only via
+    /// <para>Every caller reaches this only via
     /// <see cref="entityCollection{T}"/>, which has already aligned the class map, so the driver's
     /// mapped id member <i>is</i> Wolverine's resolved identity member. The read filters and this write
     /// side therefore agree by construction. A missing id member is a backstop, because alignment fails

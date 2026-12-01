@@ -17,7 +17,7 @@ namespace Wolverine.MongoDB.Internals;
 /// <see cref="IClientSessionHandle"/> — i.e. inside the same transaction as the outbox commit.
 /// Mirrors the <c>CosmosDbStorageActionApplier</c> pattern used by Wolverine.CosmosDb.
 ///
-/// Insert and update intentionally diverge (S8): insert is unguarded and stamps the initial
+/// Insert and update intentionally diverge: insert is unguarded and stamps the initial
 /// <see cref="Saga.Version"/>; update is optimistic-concurrency guarded on the loaded version and
 /// throws <see cref="SagaConcurrencyException"/> on a conflict. This mirrors Wolverine's own
 /// lightweight SQL provider (<c>DatabaseSagaSchema</c>) rather than the string-only,
@@ -223,10 +223,9 @@ internal class UpdateSagaFrame : MongoSessionFrame
         _saga = saga;
         uses.Add(saga);
 
-        // Resolve — never guess. The old `?? "Id"` / `?? typeof(string)` fallbacks silently invented a
-        // member that may not exist, surfacing as a cryptic compile error in the *generated* source
-        // ("no member 'Id' on …") instead of naming the real problem. ResolveIdMember throws the same
-        // ArgumentException DetermineSagaIdType throws, from the one shared code path.
+        // Resolve the identity member instead of assuming one: a guessed member would surface as a
+        // compile error in the generated source rather than naming the real problem. ResolveIdMember
+        // throws the same ArgumentException DetermineSagaIdType throws, from the one shared code path.
         var sagaType = saga.VariableType;
         var idMember = MongoIdentityMapping.ResolveIdMember(sagaType);
         MongoIdentityMapping.EnsureIdMember(sagaType, idMember);

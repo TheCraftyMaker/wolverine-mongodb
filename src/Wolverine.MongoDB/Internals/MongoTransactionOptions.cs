@@ -25,14 +25,14 @@ namespace Wolverine.MongoDB.Internals;
 /// </list>
 /// A new transaction site must use one of those two. <c>transaction_write_concern.cs</c> asserts on
 /// the emitted <c>commitTransaction</c> / <c>startTransaction</c> commands that every transaction
-/// opened during a live host's lifetime carries this concern, so an unpinned fourth site fails
+/// opened during a live host's lifetime carries this concern, so an unpinned third site fails
 /// loudly rather than silently downgrading durability.
 /// </para>
 /// <para>
 /// PUBLIC because the code-generated handler references <see cref="Durable"/> by name, and that
 /// code compiles into the APPLICATION's assembly, which is not covered by this assembly's
-/// <c>InternalsVisibleTo</c>. Same reason <see cref="MongoConstants"/>,
-/// <see cref="MongoSagaOperations"/> and <see cref="MongoEntityOperations"/> are public.
+/// <c>InternalsVisibleTo</c>. Same reason <see cref="MongoSagaOperations"/> and
+/// <see cref="MongoEntityOperations"/> are public.
 /// </para>
 /// </summary>
 public static class MongoTransactionOptions

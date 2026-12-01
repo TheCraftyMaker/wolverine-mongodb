@@ -20,8 +20,8 @@ namespace Wolverine.MongoDB.Internals;
 ///
 /// <para><b>Minimal mutation.</b> The BSON registry is left completely untouched whenever the
 /// driver's own conventions already resolve the same member — every <c>Id</c>-keyed type <i>whether
-/// that member is declared on the type or inherited</i> (i.e. every consumer that worked before this
-/// fix, byte-identical), and every <c>[BsonId]</c>-annotated type whose annotated member is the one Wolverine resolves. Agreement is decided
+/// that member is declared on the type or inherited</i> (so these types behave
+/// byte-identically to a driver-only setup), and every <c>[BsonId]</c>-annotated type whose annotated member is the one Wolverine resolves. Agreement is decided
 /// by <see cref="driverIdMember"/>'s base-chain walk, <b>not</b> by a single unfrozen
 /// <c>AutoMap()</c> of the document type: <c>AutoMap</c> maps only a class's own declared members, so
 /// that reports nothing for an identity member declared on a base class — which is the shape of every

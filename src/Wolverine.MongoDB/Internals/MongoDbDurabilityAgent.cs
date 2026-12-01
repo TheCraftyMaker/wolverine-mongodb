@@ -148,11 +148,10 @@ public class MongoDbDurabilityAgent : IAgent
     }
 
     /// <summary>
-    /// GH-3971 parity: the dead-node ownership sweep used to ride the recovery loop, which tied its cadence
-    /// to <see cref="DurabilitySettings.ScheduledJobPollingTime"/> — slowing scheduled-message polling also
-    /// delayed orphan release — and let one sweep issue an unbounded update. It now runs on its own timer
-    /// at <see cref="DurabilitySettings.OrphanedMessageSweepPollingTime"/>, releasing in bounded batches.
-    /// The two-tick confirmation is unchanged: "tick" now means one sweep.
+    /// Runs the dead-node ownership sweep on its own timer at
+    /// <see cref="DurabilitySettings.OrphanedMessageSweepPollingTime"/>, independent of the recovery loop and
+    /// of <see cref="DurabilitySettings.ScheduledJobPollingTime"/> (the RDBMS agent does the same, GH-3971).
+    /// Each sweep releases in bounded batches. The two-tick confirmation counts sweeps.
     /// </summary>
     private void startOrphanSweep(TimeSpan firstDelay, CancellationToken token)
     {
@@ -233,7 +232,7 @@ public class MongoDbDurabilityAgent : IAgent
     private int _stopping;
 
     /// <summary>
-    /// Cancels, then awaits both loops (bounded) before disposing their CancellationTokenSources.
+    /// Cancels, then awaits all four loops (bounded) before disposing their CancellationTokenSources.
     /// Once this returns, no new recovery-tick claim writes will be issued, so the node document
     /// delete that follows (NodeAgentController.StopAsync -> stopAllAgentsAsync,
     /// external/wolverine/src/Wolverine/Runtime/Agents/NodeAgentController.cs:120,136) is safe.

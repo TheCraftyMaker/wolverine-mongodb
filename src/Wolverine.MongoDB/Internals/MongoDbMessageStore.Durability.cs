@@ -73,7 +73,7 @@ public partial class MongoDbMessageStore
 
         try
         {
-            // Batch store is all-or-nothing (F8): the common case (no duplicates in the batch)
+            // Batch store is all-or-nothing: the common case (no duplicates in the batch)
             // persists every envelope and deletes every handled DLQ doc in two round trips
             // instead of one StoreIncomingAsync + DeleteOneAsync pair per letter.
             await StoreIncomingAsync(toReplay.Select(x => x.Envelope).ToList());
@@ -136,10 +136,10 @@ public partial class MongoDbMessageStore
             // Claim each selected document atomically, re-asserting the SELECT predicate against
             // the same `now`. A refused claim is simply skipped and re-selected on a later tick.
             // A crash after the flip but before enqueue leaves the doc Incoming owned by this
-            // node's number. The orphan-recovery loop only matches OwnerId == AnyNode, so the doc
-            // is NOT re-picked while owned; it is rescued at the next Solo-mode startup, which
-            // releases all ownership (NodeAgentController.StartLocally). Balanced-mode recovery of
-            // this window is part of the multinode plan.
+            // node's number. Orphan recovery only matches OwnerId == AnyNode, so the doc is not
+            // re-picked while owned. Solo mode releases all ownership at the next startup
+            // (NodeAgentController.StartLocally); Balanced mode releases it through
+            // ReleaseDeadNodeOwnershipAsync once this node's number is confirmed dead.
             var claimed = await TryClaimDueScheduledMessageAsync(message.Id, ownerId, now, token);
 
             if (claimed is null)
@@ -290,10 +290,10 @@ public partial class MongoDbMessageStore
     }
 
     /// <summary>
-    /// Node numbers observed as owned-but-unregistered on the previous recovery tick. Per-store
+    /// Node numbers observed as owned-but-unregistered on the previous orphan sweep. Per-store
     /// state, not per-agent: <c>StartScheduledJobs</c> and <c>BuildAgent</c> each construct a new
     /// <c>MongoDbDurabilityAgent</c>, so "one agent per store" is not guaranteed by construction,
-    /// while one dead-set per database is. Today the recovery loop is the only live caller (the
+    /// while one dead-set per database is. Today the orphan-sweep loop is the only live caller (the
     /// scheduled-jobs agent is never started), so no locking is required; if a future Wolverine
     /// version starts a second agent, add an <c>Interlocked</c>/<c>lock</c> guard here rather than
     /// moving this field onto the agent.
@@ -302,7 +302,7 @@ public partial class MongoDbMessageStore
 
     /// <summary>
     /// Releases incoming/outgoing ownership held by node numbers that are confirmed dead: a number
-    /// must be observed as owned-but-unregistered on TWO consecutive recovery ticks before its
+    /// must be observed as owned-but-unregistered on TWO consecutive sweeps before its
     /// envelopes are released, and the release write names those numbers positively
     /// (<c>Filter.In(confirmed)</c>) rather than excluding a possibly-stale live snapshot
     /// (<c>Filter.Nin(live)</c>).
@@ -317,7 +317,7 @@ public partial class MongoDbMessageStore
     ///     node document existed at the earlier instant and was gone at the later one — i.e. it was
     ///     deleted on shutdown (NodeAgentController), never merely mid-registration.
     ///  4. Node numbers are monotonic and never reused (see the node-number-reuse decision in
-    ///     CLAUDE.md, T4.6), so a number issued after the previous tick cannot appear in the
+    ///     CLAUDE.md), so a number issued after the previous tick cannot appear in the
     ///     previous tick's dead set. Together with (3), a confirmed number was dead for the whole
     ///     interval between the two ticks, not merely at one instant.
     ///

@@ -65,7 +65,7 @@ internal sealed class MongoDbCollectionNamePolicy : IHandlerPolicy
 
                 // Mirrors the frame factories' own saga-vs-entity branch
                 // (MongoDbPersistenceFrameProvider: variable.VariableType.CanBeCastTo<Saga>()). A saga
-                // reaching the generic write paths is rejected outright by those factories (LD4), so only
+                // reaching the generic write paths is rejected outright by those factories, so only
                 // the [Entity] load can legitimately hand us a Saga here.
                 if (persistedType.CanBeCastTo<Saga>())
                 {

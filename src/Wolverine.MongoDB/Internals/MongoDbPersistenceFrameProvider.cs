@@ -25,8 +25,8 @@ public class MongoDbPersistenceFrameProvider : IPersistenceFrameProvider
     {
         if (!chain.Middleware.OfType<TransactionalFrame>().Any())
         {
-            // TransactionalFrame opens the session/transaction and wraps the chain in a
-            // try/catch. It is marked IFlushesMessages so Wolverine does not append a
+            // TransactionalFrame opens the session/transaction and, when the chain has an
+            // IMessageContext, wraps the rest of the chain in a try/catch that rolls back. It is marked IFlushesMessages so Wolverine does not append a
             // standalone FlushOutgoingMessages postprocessor; the commit postprocessor
             // commits the transaction and then flushes — committing AFTER the handler
             // writes and flushing AFTER the commit (avoiding flush-before-commit).
@@ -56,7 +56,7 @@ public class MongoDbPersistenceFrameProvider : IPersistenceFrameProvider
             return true;
         }
 
-        // Handlers that declare the session (or the unit-of-work helper, Task 9) as a
+        // Handlers that declare the session (or the unit-of-work helper) as a
         // method parameter explicitly opt into the transaction.
         if (chain.HandlerCalls().Any(call => call.Method.GetParameters().Any(p =>
                 p.ParameterType == typeof(IClientSessionHandle)
@@ -79,11 +79,10 @@ public class MongoDbPersistenceFrameProvider : IPersistenceFrameProvider
     {
         persistenceService = typeof(IMongoDatabase);
 
-        // Tier 1: DetermineStorageActionFrame + DetermineDeleteFrame(Variable,…) are now implemented,
-        // so we advertise generic persistence like Cosmos (CosmosDbPersistenceFrameProvider:51-55) and
-        // RavenDb (RavenDbPersistenceFrameProvider:56-60). The saga-vs-entity distinction is handled in
-        // the frame factories below (branch on CanBeCastTo<Saga>()), NOT here. Unconditional true is
-        // required for [Entity] loads, which select the provider via CanPersist(parameterType).
+        // This provider persists any document type, like the Cosmos and RavenDb providers. The
+        // saga-versus-entity distinction is made in the frame factories below (branch on
+        // CanBeCastTo<Saga>()), not here. Unconditional true is required for [Entity] loads, which
+        // select the provider via CanPersist(parameterType).
         return true;
     }
 
@@ -92,8 +91,7 @@ public class MongoDbPersistenceFrameProvider : IPersistenceFrameProvider
     // (LightweightSagaPersistenceFrameProvider.cs:80-82). No hand-rolled reflection.
     //
     // Delegates to MongoIdentityMapping.ResolveIdMember so identity resolution has exactly ONE code
-    // path and one message across the provider and every saga/entity frame (the ArgumentException
-    // type and message text are unchanged from before that consolidation).
+    // path and one message across the provider and every saga/entity frame.
     //
     // Scope: core only consults this on the envelope-header-only identity path
     // (SagaChain.cs:290-292, the SagaIdMember == null branch). Messages that carry a saga-id
@@ -110,7 +108,7 @@ public class MongoDbPersistenceFrameProvider : IPersistenceFrameProvider
             ? new LoadSagaFrame(sagaType, sagaId)
             : new LoadEntityFrame(sagaType, sagaId);
 
-    // Insert and update DIVERGE (S8 optimistic concurrency): insert is unguarded and stamps the
+    // Insert and update DIVERGE (optimistic concurrency on Saga.Version): insert is unguarded and stamps the
     // initial Saga.Version; update is version-guarded and throws SagaConcurrencyException on a
     // stale write. SagaChain emits insert only on the saga-does-not-exist branch and update only
     // on the saga-exists branch, so the two never collide. The completion DELETE is deliberately
@@ -170,12 +168,12 @@ public class MongoDbPersistenceFrameProvider : IPersistenceFrameProvider
     // delete through the two-variable overload above via SagaChain. The handed variable IS the entity
     // (core's EntityVariable); the _id is class-map-extracted inside MongoEntityOperations.DeleteAsync.
     //
-    // LD4: a saga arriving here came from a plain handler's Delete<TSaga> return value, and nothing
+    // A saga arriving here came from a plain handler's Delete<TSaga> return value, and nothing
     // upstream guards it (Delete.cs:22-26 is gated only by CanPersist, which this provider hardcodes
-    // true). Before this guard the delete silently targeted the un-prefixed ENTITY collection while
-    // the saga lives in wolverine_saga_*, so it appeared to succeed and affected nothing. Routing it
-    // to the saga frames instead was rejected: without a SagaChain there is no captured oldVersion,
-    // which would trade a visible bug for silent OCC corruption inside the saga collection.
+    // true). Without the guard the delete would target the un-prefixed ENTITY collection while the
+    // saga lives in wolverine_saga_*, so it would appear to succeed and affect nothing. Routing it
+    // to the saga frames is not an option: without a SagaChain there is no captured oldVersion,
+    // so the version guard would be silently lost.
     public Frame DetermineDeleteFrame(Variable variable, IServiceContainer container)
     {
         if (variable.VariableType.CanBeCastTo<Saga>())
@@ -200,7 +198,7 @@ public class MongoDbPersistenceFrameProvider : IPersistenceFrameProvider
         Justification = "MakeGenericMethod over the runtime entity type during Dynamic codegen; matches RavenDb/Cosmos providers. AOT consumers run pre-generated frames in TypeLoadMode.Static.")]
     public Frame DetermineStorageActionFrame(Type entityType, Variable action, IServiceContainer container)
     {
-        // LD4 — same rejection as the single-variable DetermineDeleteFrame above, for the
+        // Same rejection as the single-variable DetermineDeleteFrame above, for the
         // IStorageAction<TSaga> form (IStorageAction.cs:23-27, Storage.cs:63-74, also gated only by
         // CanPersist). Guard first: nothing may be constructed for a saga on this path.
         if (entityType.CanBeCastTo<Saga>())
