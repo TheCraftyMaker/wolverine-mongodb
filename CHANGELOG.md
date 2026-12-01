@@ -36,6 +36,9 @@ The major version tracks Wolverine's major version.
   dropped by hand (`dropIndex("destination_1")`, `dropIndex("deliverBy_1")`) (#330).
 
 ### Fixed
+- **A lease too short for the health check interval is reported.** The leader stops reporting leadership at 75% of
+  `LockLeaseDuration`; with a lease under 4/3 of `HealthCheckPollingTime` it stepped down on every health check. A Balanced host
+  now logs a warning at startup (#364).
 - **A damaged dead-letter body no longer blocks all dead-letter replay.** A replayable letter whose body does not deserialize
   is logged and unflagged, like a letter without a body, so the other letters replay.
 - **A saga `NotFound` handler commits its writes.** Its session writes and the messages it cascades were part of a transaction

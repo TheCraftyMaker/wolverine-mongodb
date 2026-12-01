@@ -16,7 +16,9 @@ public class MongoDbPersistenceOptions
     /// lease well within this window. Lower values speed up leader failover at the
     /// cost of more lock churn; clocks across nodes must be synchronized to well
     /// within this duration. Default: 1 minute. Must be positive: a lease of zero or less never counts as
-    /// held, so no node would ever lead.
+    /// held, so no node would ever lead. The leader stops reporting leadership at 75% of the lease and the
+    /// lease is renewed once per <c>Durability.HealthCheckPollingTime</c> (default 10 seconds), so keep the
+    /// lease at least 4/3 of that interval. A Balanced host logs a warning at startup when it is shorter.
     /// </summary>
     public TimeSpan LockLeaseDuration
     {

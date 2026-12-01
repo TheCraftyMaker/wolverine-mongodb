@@ -196,6 +196,17 @@ public partial class MongoDbMessageStore : IMessageStoreWithAgentSupport
             "Node clocks must be synchronized to well within the lock lease ({Lease}).",
             runtime.Options.Transports.NodeControlEndpoint?.Uri,
             _persistenceOptions.LockLeaseDuration);
+
+        var polling = runtime.Options.Durability.HealthCheckPollingTime;
+        if (!LeaseCoversHealthCheck(_persistenceOptions.LockLeaseDuration, polling))
+        {
+            runtime.LoggerFactory.CreateLogger<MongoDbMessageStore>().LogWarning(
+                "LockLeaseDuration ({Lease}) is too short for HealthCheckPollingTime ({Polling}). The leader stops " +
+                "reporting leadership at 75% of the lease, before the next health check renews it, so it steps down " +
+                "and is elected again on every check. Use a lease of at least {Minimum}, or a shorter " +
+                "HealthCheckPollingTime.",
+                _persistenceOptions.LockLeaseDuration, polling, TimeSpan.FromTicks(polling.Ticks * 4 / 3));
+        }
     }
 
     public IAgentFamily? BuildAgentFamily(IWolverineRuntime runtime) => null;

@@ -54,9 +54,18 @@ public partial class MongoDbMessageStore
 
         // Report leadership only while comfortably inside the lease (75%): a paused or
         // clock-skewed node must stop acting as leader BEFORE another node can take over.
-        var margin = TimeSpan.FromTicks(_persistenceOptions.LockLeaseDuration.Ticks / 4);
-        return _leaderLock.ExpiresAt - margin > DateTime.UtcNow;
+        return _leaderLock.ExpiresAt - leaseMargin(_persistenceOptions.LockLeaseDuration) > DateTime.UtcNow;
     }
+
+    /// <summary>
+    /// True when a leader that renews the lease once per health check still reports leadership at the next check.
+    /// The leader stops reporting leadership a quarter of the lease before it expires, so the lease must be
+    /// longer than the check interval by that margin.
+    /// </summary>
+    internal static bool LeaseCoversHealthCheck(TimeSpan lease, TimeSpan healthCheckPollingTime)
+        => lease - leaseMargin(lease) >= healthCheckPollingTime;
+
+    private static TimeSpan leaseMargin(TimeSpan lease) => TimeSpan.FromTicks(lease.Ticks / 4);
 
     public Task<bool> TryAttainLeadershipLockAsync(CancellationToken token)
         => TryAttainAsync(MongoConstants.LeaderLockId, token);

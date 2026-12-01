@@ -605,7 +605,9 @@ opts.UseMongoDbPersistence("my_database",
 
 The default is **1 minute**. `HasLeadershipLock()` returns `false` once 75% of
 the lease has elapsed, so a node stops acting as leader before another can
-legitimately take over.
+legitimately take over. Wolverine renews the lease once per `Durability.HealthCheckPollingTime` (default 10 seconds), so keep
+the lease at least 4/3 of that interval (13.4 seconds or more by default). With a shorter lease the leader steps down on every
+health check, and a Balanced host logs a warning at startup.
 
 ### Multinode known limitations
 
