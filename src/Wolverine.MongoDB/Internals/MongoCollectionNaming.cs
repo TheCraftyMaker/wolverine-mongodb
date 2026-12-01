@@ -87,9 +87,11 @@ internal static class MongoCollectionNaming
     private static readonly ConcurrentDictionary<(string Database, string Collection), Type> _claims = new();
 
     /// <summary>
-    /// Serializes <see cref="ApplyMappings"/> against itself, so validating a set and publishing it is one
-    /// atomic step. Taken only on the cold configuration path — one call per host build — and never by
-    /// <see cref="resolve"/> or <see cref="claim"/>.
+    /// Serializes <see cref="ApplyMappings"/> against itself and against the first claim of each collection,
+    /// so validating a set and publishing it is one atomic step that no claim can fall between. Taken on the
+    /// cold paths only: one <see cref="ApplyMappings"/> call per host build and one <see cref="claim"/> per
+    /// (database, collection) the first time it is claimed. <see cref="resolve"/> never takes it, and neither
+    /// does a claim of a collection the type already owns.
     /// </summary>
     private static readonly Lock _mappingLock = new();
 
@@ -371,15 +373,29 @@ internal static class MongoCollectionNaming
     {
         var name = resolve(databaseName, type, isSaga);
 
-        // GetOrAdd is atomic, so concurrent host construction cannot see a torn state, and a type
-        // re-claiming the collection it already owns is a lock-free no-op.
-        var winner = _claims.GetOrAdd((databaseName, name), type);
-        if (winner != type)
+        // A type re-claiming the collection it already owns is a lock-free no-op. The claim found here was
+        // recorded under the lock, and ApplyMappings checks the claims under the same lock before it
+        // publishes, so no mapping can move the type off this name afterwards.
+        if (_claims.TryGetValue((databaseName, name), out var owner) && owner == type)
         {
-            throw collision(databaseName, name, winner, type, isSaga);
+            return name;
         }
 
-        return name;
+        // ApplyMappings checks the claims and publishes its set as one step under this lock. A claim made
+        // outside it could take the default name between that check and the publication, after which
+        // every later claim of the type would resolve to the mapped collection instead.
+        lock (_mappingLock)
+        {
+            name = resolve(databaseName, type, isSaga);
+
+            var winner = _claims.GetOrAdd((databaseName, name), type);
+            if (winner != type)
+            {
+                throw collision(databaseName, name, winner, type, isSaga);
+            }
+
+            return name;
+        }
     }
 
     /// <summary>

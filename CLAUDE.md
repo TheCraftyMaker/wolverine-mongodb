@@ -348,12 +348,14 @@ coercion, unlike Cosmos/RavenDb).
   options through them would break the `public static` `MongoSagaOperations`/`MongoEntityOperations` signatures pre-generated deployments
   compiled against). Both dictionaries are keyed by **database name**, so two in-process hosts on different databases never interact; two
   on the *same* database must agree, which they must anyway since they share the physical collections. Re-applying an identical mapping
-  set and re-claiming an already-owned collection are lock-free no-ops (a snapshot probe and `ConcurrentDictionary.GetOrAdd`
+  set and re-claiming an already-owned collection are lock-free no-ops (a snapshot probe and a `ConcurrentDictionary` lookup
   respectively), so repeated and concurrent host construction — the compliance suites, the two-host multinode fixtures — costs one
   dictionary probe; genuine disagreement throws. **`ApplyMappings` is all-or-nothing:** the mapping registry is an immutable snapshot
   swapped under a configuration-time lock only after the whole set has validated, so a rejected set is never published — publishing first
   and validating after would have redirected an *already running*, unmapped host away from the collection it had been writing all along,
-  orphaning those documents with no exception on that host. The runtime `resolve` path never takes the lock. Note the limit of
+  orphaning those documents with no exception on that host. The runtime `resolve` path never takes the lock. The first claim of each
+  collection does, and resolves again under it: `ApplyMappings` checks the claims and publishes in one step under that lock, so a claim
+  of the default name cannot land between the check and the publication and leave the type split across two collections. Note the limit of
   "disagreement": a host that configures **no** mapping is indistinguishable from one mapped to the default, so it silently inherits
   another host's mapping rather than clashing with it (the reverse order — default actually resolved first, mapping applied second — does
   throw). **Two narrower new refusals**, both silently destructive before: an entity type whose *default* name lands inside

@@ -36,6 +36,9 @@ The major version tracks Wolverine's major version.
   dropped by hand (`dropIndex("destination_1")`, `dropIndex("deliverBy_1")`) (#330).
 
 ### Fixed
+- **A collection mapping can no longer split a type across two collections.** When one host claimed a type's default collection while
+  another host in the process mapped the type in the same database, the claim could return the default name and every later claim
+  the mapped name, with no error. The first claim of a collection now takes the lock that `ApplyMappings` holds.
 - **`UseMongoDbPersistence` refuses a second call and a blank database name.** A second call on one host used to add a second message
   store and database, so the outbox and the generated handlers could use different databases without an error. It now throws
   `InvalidOperationException`, and a null, empty or whitespace name throws `ArgumentException` at the call.

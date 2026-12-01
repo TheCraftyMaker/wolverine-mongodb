@@ -1,3 +1,4 @@
+using System.Reflection;
 using Shouldly;
 using Wolverine.Attributes;
 using Wolverine.MongoDB.Internals;
@@ -440,6 +441,127 @@ namespace Wolverine.MongoDB.Tests
                 () => MongoCollectionNaming.ClaimEntity(database, typeof(NamingRight.Runtime)));
         }
 
+        // ── a claim racing a mapping ──────────────────────────────────────────────────
+
+        private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+        private static readonly TimeSpan RaceTimeout = TimeSpan.FromSeconds(30);
+
+        /// <summary>
+        /// Host 1 claims a type and stops after it has read the mappings (none) and while it derives the
+        /// default name. Host 2 maps the type in that gap. Whatever the outcome, every claim must hand out
+        /// one name: a claim that returns the default while later claims return the mapped name divides
+        /// the type's documents between two collections with no exception anywhere.
+        /// </summary>
+        [Fact]
+        public async Task a_mapping_applied_while_a_claim_is_in_flight_never_splits_the_type()
+        {
+            const string database = "naming_race_claim_in_flight";
+            var type = new InterceptedType(typeof(Naming.RacedClaim));
+            using var paused = new ManualResetEventSlim();
+            using var resume = new ManualResetEventSlim();
+
+            type.OnNextName(() =>
+            {
+                paused.Set();
+                resume.Wait(RaceTimeout, Ct);
+            });
+
+            var host1 = Task.Run(() => MongoCollectionNaming.ClaimEntity(database, type), Ct);
+            paused.Wait(RaceTimeout, Ct).ShouldBeTrue();
+
+            var mapping = Record.Exception(() => MongoCollectionNaming.ApplyMappings(database,
+                new Dictionary<Type, MongoCollectionMapping>
+                {
+                    [type] = new("naming_race_claim_in_flight_mapped", IsSaga: false)
+                }));
+
+            resume.Set();
+            var first = await host1;
+            var later = MongoCollectionNaming.ClaimEntity(database, type);
+
+            later.ShouldBe(first,
+                $"host 1 got '{first}', each later claim gets '{later}', and ApplyMappings " +
+                (mapping is null ? "did not throw" : "threw"));
+        }
+
+        /// <summary>
+        /// Host 2 maps two types. It checks the first (nobody has claimed its default name yet) and stops
+        /// on the second, before it publishes the set. Host 1 then claims the first type from start to
+        /// finish. A claim that completes inside the gap between the check and the publication must not
+        /// return the default name when every later claim returns the mapped one. The mapping set is
+        /// enumerated in insertion order, which puts the stop after the first type's check.
+        /// </summary>
+        [Fact]
+        public async Task a_claim_made_between_the_mapping_check_and_its_publication_never_splits_the_type()
+        {
+            const string database = "naming_race_check_then_publish";
+            var type = new InterceptedType(typeof(Naming.RacedMapping));
+            var sibling = new InterceptedType(typeof(Naming.RacedMappingSibling));
+            using var paused = new ManualResetEventSlim();
+            using var resume = new ManualResetEventSlim();
+
+            sibling.OnNextIsGenericTypeDefinition(() =>
+            {
+                paused.Set();
+                resume.Wait(RaceTimeout, Ct);
+            });
+
+            var host2 = Task.Run(() => Record.Exception(() => MongoCollectionNaming.ApplyMappings(database,
+                new Dictionary<Type, MongoCollectionMapping>
+                {
+                    [type] = new("naming_race_check_then_publish_mapped", IsSaga: false),
+                    [sibling] = new("naming_race_check_then_publish_sibling", IsSaga: false)
+                })), Ct);
+            paused.Wait(RaceTimeout, Ct).ShouldBeTrue();
+
+            // Host 2 resumes once host 1 has read the mappings and derives the default name.
+            type.OnNextName(resume.Set);
+            var first = MongoCollectionNaming.ClaimEntity(database, type);
+            var mapping = await host2;
+            var later = MongoCollectionNaming.ClaimEntity(database, type);
+
+            later.ShouldBe(first,
+                $"host 1 got '{first}', each later claim gets '{later}', and ApplyMappings " +
+                (mapping is null ? "did not throw" : "threw"));
+        }
+
+        /// <summary>
+        /// Stands in for a persisted type and runs a one-shot callback on the next read of
+        /// <see cref="Name"/> or <see cref="IsGenericTypeDefinition"/>, so a fact can stop a thread at an
+        /// exact point in the resolver. The resolver reads <see cref="Name"/> only to derive the default
+        /// collection name, and <c>ApplyMappings</c> reads <see cref="IsGenericTypeDefinition"/> first
+        /// for each type it validates.
+        /// </summary>
+        private sealed class InterceptedType(Type inner) : TypeDelegator(inner)
+        {
+            private Action? _onName;
+            private Action? _onIsGenericTypeDefinition;
+
+            public void OnNextName(Action action) => Volatile.Write(ref _onName, action);
+
+            public void OnNextIsGenericTypeDefinition(Action action)
+                => Volatile.Write(ref _onIsGenericTypeDefinition, action);
+
+            public override string Name
+            {
+                get
+                {
+                    Interlocked.Exchange(ref _onName, null)?.Invoke();
+                    return base.Name;
+                }
+            }
+
+            public override bool IsGenericTypeDefinition
+            {
+                get
+                {
+                    Interlocked.Exchange(ref _onIsGenericTypeDefinition, null)?.Invoke();
+                    return base.IsGenericTypeDefinition;
+                }
+            }
+        }
+
         /// <summary>
         /// <c>MapSagaCollection</c> and <c>MapEntityCollection</c> are not interchangeable — using the
         /// wrong one is a configuration mistake with real consequences for the admin sweep, so it is
@@ -581,6 +703,27 @@ namespace Wolverine.MongoDB.Tests.Naming
 
     /// <summary>An entity whose default name is a Wolverine system collection.</summary>
     public class Wolverine_nodes
+    {
+        /// <summary>Document identity.</summary>
+        public string Id { get; set; } = string.Empty;
+    }
+
+    /// <summary>Used by the claim-in-flight race fact.</summary>
+    public class RacedClaim
+    {
+        /// <summary>Document identity.</summary>
+        public string Id { get; set; } = string.Empty;
+    }
+
+    /// <summary>The type claimed in the check-then-publish race fact.</summary>
+    public class RacedMapping
+    {
+        /// <summary>Document identity.</summary>
+        public string Id { get; set; } = string.Empty;
+    }
+
+    /// <summary>The second type of the mapping set in the check-then-publish race fact.</summary>
+    public class RacedMappingSibling
     {
         /// <summary>Document identity.</summary>
         public string Id { get; set; } = string.Empty;
