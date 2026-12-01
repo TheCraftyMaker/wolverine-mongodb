@@ -36,6 +36,9 @@ The major version tracks Wolverine's major version.
   dropped by hand (`dropIndex("destination_1")`, `dropIndex("deliverBy_1")`) (#330).
 
 ### Fixed
+- **`UseMongoDbPersistence` refuses a second call and a blank database name.** A second call on one host used to add a second message
+  store and database, so the outbox and the generated handlers could use different databases without an error. It now throws
+  `InvalidOperationException`, and a null, empty or whitespace name throws `ArgumentException` at the call.
 - **Collection mappings are validated against MongoDB's own rules.** `MapEntityCollection` and `MapSagaCollection` refuse an open
   generic type, whose mapping could never apply. A name that makes `<database>.<collection>` exceed 255 bytes is refused when
   `UseMongoDbPersistence` applies the mappings. A name that starts with `System.` is no longer refused, because the server accepts it.

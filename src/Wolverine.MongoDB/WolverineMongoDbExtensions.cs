@@ -45,6 +45,19 @@ public static class WolverineMongoDbExtensions
     public static WolverineOptions UseMongoDbPersistence(this WolverineOptions options, string databaseName,
         Action<MongoDbPersistenceOptions>? configure = null)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(databaseName);
+
+        // One call per host: a second call would register a second message store and database, and the
+        // outbox and the generated handlers would silently end up in different databases.
+        if (options.Services.Any(x => x.ServiceType == typeof(PersistenceRegistered)))
+        {
+            throw new InvalidOperationException(
+                $"UseMongoDbPersistence was already called on this host; it cannot be called again with database '{databaseName}'. " +
+                "Wolverine.MongoDB persists to exactly one database per host.");
+        }
+
+        options.Services.AddSingleton<PersistenceRegistered>();
+
         var persistenceOptions = new MongoDbPersistenceOptions();
         configure?.Invoke(persistenceOptions);
 
@@ -85,4 +98,7 @@ public static class WolverineMongoDbExtensions
 
         return options;
     }
+
+    /// <summary>Marks a host that already called <see cref="UseMongoDbPersistence"/>.</summary>
+    private sealed class PersistenceRegistered;
 }
