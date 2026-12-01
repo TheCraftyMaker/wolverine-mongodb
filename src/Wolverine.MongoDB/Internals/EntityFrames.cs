@@ -308,12 +308,9 @@ internal class LoadEntityFrame : AsyncFrame
 /// write frame for the <c>Insert&lt;T&gt;</c>/<c>Update&lt;T&gt;</c>/<c>Store&lt;T&gt;</c> entity branch.
 /// Last-write-wins; no version guard (entities carry no <c>Saga.Version</c>).
 /// </summary>
-internal class MongoUpsertEntityFrame : AsyncFrame
+internal class MongoUpsertEntityFrame : MongoSessionFrame
 {
     private readonly Variable _entity;
-    private Variable? _cancellation;
-    private Variable? _database;
-    private Variable? _session;
 
     public MongoUpsertEntityFrame(Variable entity)
     {
@@ -325,24 +322,12 @@ internal class MongoUpsertEntityFrame : AsyncFrame
         uses.Add(entity);
     }
 
-    public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
-    {
-        _session = chain.FindVariable(typeof(IClientSessionHandle));
-        yield return _session;
-
-        _database = chain.FindVariable(typeof(IMongoDatabase));
-        yield return _database;
-
-        _cancellation = chain.FindVariable(typeof(CancellationToken));
-        yield return _cancellation;
-    }
-
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
         writer.BlankLine();
         writer.WriteComment("Upsert the entity document on the MongoDB session (inside the outbox transaction)");
         writer.Write(
-            $"await {typeof(MongoEntityOperations).FullNameInCode()}.{nameof(MongoEntityOperations.UpsertAsync)}<{_entity.VariableType.FullNameInCode()}>({_database!.Usage}, {_session!.Usage}, {_entity.Usage}, {_cancellation!.Usage}).ConfigureAwait(false);");
+            $"await {typeof(MongoEntityOperations).FullNameInCode()}.{nameof(MongoEntityOperations.UpsertAsync)}<{_entity.VariableType.FullNameInCode()}>({Database.Usage}, {Session.Usage}, {_entity.Usage}, {Cancellation.Usage}).ConfigureAwait(false);");
         Next?.GenerateCode(method, writer);
     }
 }
@@ -354,12 +339,9 @@ internal class MongoUpsertEntityFrame : AsyncFrame
 /// it via the BSON class map inside <see cref="MongoEntityOperations.DeleteAsync{T}"/> — not the saga
 /// path's separate id variable, and not Cosmos's <c>ToString()</c>.
 /// </summary>
-internal class MongoDeleteEntityByVariableFrame : AsyncFrame
+internal class MongoDeleteEntityByVariableFrame : MongoSessionFrame
 {
     private readonly Variable _entity;
-    private Variable? _cancellation;
-    private Variable? _database;
-    private Variable? _session;
 
     public MongoDeleteEntityByVariableFrame(Variable entity)
     {
@@ -370,24 +352,12 @@ internal class MongoDeleteEntityByVariableFrame : AsyncFrame
         uses.Add(entity);
     }
 
-    public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
-    {
-        _session = chain.FindVariable(typeof(IClientSessionHandle));
-        yield return _session;
-
-        _database = chain.FindVariable(typeof(IMongoDatabase));
-        yield return _database;
-
-        _cancellation = chain.FindVariable(typeof(CancellationToken));
-        yield return _cancellation;
-    }
-
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
         writer.BlankLine();
         writer.WriteComment("Delete the entity document by _id on the MongoDB session (inside the outbox transaction)");
         writer.Write(
-            $"await {typeof(MongoEntityOperations).FullNameInCode()}.{nameof(MongoEntityOperations.DeleteAsync)}<{_entity.VariableType.FullNameInCode()}>({_database!.Usage}, {_session!.Usage}, {_entity.Usage}, {_cancellation!.Usage}).ConfigureAwait(false);");
+            $"await {typeof(MongoEntityOperations).FullNameInCode()}.{nameof(MongoEntityOperations.DeleteAsync)}<{_entity.VariableType.FullNameInCode()}>({Database.Usage}, {Session.Usage}, {_entity.Usage}, {Cancellation.Usage}).ConfigureAwait(false);");
         Next?.GenerateCode(method, writer);
     }
 }

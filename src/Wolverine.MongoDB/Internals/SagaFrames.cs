@@ -148,12 +148,9 @@ public static class MongoSagaOperations
 /// Exposes the loaded saga as its single created <see cref="Variable"/> (<see cref="Saga"/>),
 /// which Wolverine's <c>ResolveSagaFrame</c> consumes via <c>loadFrame.Creates.First()</c>.
 /// </summary>
-internal class LoadSagaFrame : AsyncFrame
+internal class LoadSagaFrame : MongoSessionFrame
 {
     private readonly Variable _sagaId;
-    private Variable? _cancellation;
-    private Variable? _database;
-    private Variable? _session;
 
     public LoadSagaFrame(Type sagaType, Variable sagaId)
     {
@@ -169,24 +166,12 @@ internal class LoadSagaFrame : AsyncFrame
 
     public Variable Saga { get; }
 
-    public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
-    {
-        _session = chain.FindVariable(typeof(IClientSessionHandle));
-        yield return _session;
-
-        _database = chain.FindVariable(typeof(IMongoDatabase));
-        yield return _database;
-
-        _cancellation = chain.FindVariable(typeof(CancellationToken));
-        yield return _cancellation;
-    }
-
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
         writer.BlankLine();
         writer.WriteComment("Load the saga document by _id on the MongoDB session (null if it does not exist)");
         writer.Write(
-            $"{Saga.VariableType.FullNameInCode()} {Saga.Usage} = await {typeof(MongoSagaOperations).FullNameInCode()}.{nameof(MongoSagaOperations.LoadSagaAsync)}<{Saga.VariableType.FullNameInCode()}, {_sagaId.VariableType.FullNameInCode()}>({_database!.Usage}, {_session!.Usage}, {_sagaId.Usage}, {_cancellation!.Usage}).ConfigureAwait(false);");
+            $"{Saga.VariableType.FullNameInCode()} {Saga.Usage} = await {typeof(MongoSagaOperations).FullNameInCode()}.{nameof(MongoSagaOperations.LoadSagaAsync)}<{Saga.VariableType.FullNameInCode()}, {_sagaId.VariableType.FullNameInCode()}>({Database.Usage}, {Session.Usage}, {_sagaId.Usage}, {Cancellation.Usage}).ConfigureAwait(false);");
         Next?.GenerateCode(method, writer);
     }
 }
@@ -197,12 +182,9 @@ internal class LoadSagaFrame : AsyncFrame
 /// <c>SagaChain</c> on the saga-does-not-exist branch. Unguarded — see
 /// <see cref="MongoSagaOperations.InsertSagaAsync{TSaga}"/>.
 /// </summary>
-internal class InsertSagaFrame : AsyncFrame
+internal class InsertSagaFrame : MongoSessionFrame
 {
     private readonly Variable _saga;
-    private Variable? _cancellation;
-    private Variable? _database;
-    private Variable? _session;
 
     public InsertSagaFrame(Variable saga)
     {
@@ -212,24 +194,12 @@ internal class InsertSagaFrame : AsyncFrame
         uses.Add(saga);
     }
 
-    public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
-    {
-        _session = chain.FindVariable(typeof(IClientSessionHandle));
-        yield return _session;
-
-        _database = chain.FindVariable(typeof(IMongoDatabase));
-        yield return _database;
-
-        _cancellation = chain.FindVariable(typeof(CancellationToken));
-        yield return _cancellation;
-    }
-
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
         writer.BlankLine();
         writer.WriteComment("Insert the new saga document on the MongoDB session (inside the outbox transaction), stamping the initial version");
         writer.Write(
-            $"await {typeof(MongoSagaOperations).FullNameInCode()}.{nameof(MongoSagaOperations.InsertSagaAsync)}<{_saga.VariableType.FullNameInCode()}>({_database!.Usage}, {_session!.Usage}, {_saga.Usage}, {_cancellation!.Usage}).ConfigureAwait(false);");
+            $"await {typeof(MongoSagaOperations).FullNameInCode()}.{nameof(MongoSagaOperations.InsertSagaAsync)}<{_saga.VariableType.FullNameInCode()}>({Database.Usage}, {Session.Usage}, {_saga.Usage}, {Cancellation.Usage}).ConfigureAwait(false);");
         Next?.GenerateCode(method, writer);
     }
 }
@@ -242,14 +212,11 @@ internal class InsertSagaFrame : AsyncFrame
 /// <see cref="SagaConcurrencyException"/> live in
 /// <see cref="MongoSagaOperations.UpdateSagaAsync{TSaga,TId}"/>.
 /// </summary>
-internal class UpdateSagaFrame : AsyncFrame
+internal class UpdateSagaFrame : MongoSessionFrame
 {
     private readonly Variable _saga;
     private readonly string _idMember;
     private readonly Type _idType;
-    private Variable? _cancellation;
-    private Variable? _database;
-    private Variable? _session;
 
     public UpdateSagaFrame(Variable saga)
     {
@@ -270,24 +237,12 @@ internal class UpdateSagaFrame : AsyncFrame
         _idType = idMember.GetRawMemberType()!;
     }
 
-    public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
-    {
-        _session = chain.FindVariable(typeof(IClientSessionHandle));
-        yield return _session;
-
-        _database = chain.FindVariable(typeof(IMongoDatabase));
-        yield return _database;
-
-        _cancellation = chain.FindVariable(typeof(CancellationToken));
-        yield return _cancellation;
-    }
-
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
         writer.BlankLine();
         writer.WriteComment("Version-guarded update of the saga document by _id on the MongoDB session (inside the outbox transaction); throws SagaConcurrencyException on a stale version");
         writer.Write(
-            $"await {typeof(MongoSagaOperations).FullNameInCode()}.{nameof(MongoSagaOperations.UpdateSagaAsync)}<{_saga.VariableType.FullNameInCode()}, {_idType.FullNameInCode()}>({_database!.Usage}, {_session!.Usage}, {_saga.Usage}, {_saga.Usage}.{_idMember}, {_cancellation!.Usage}).ConfigureAwait(false);");
+            $"await {typeof(MongoSagaOperations).FullNameInCode()}.{nameof(MongoSagaOperations.UpdateSagaAsync)}<{_saga.VariableType.FullNameInCode()}, {_idType.FullNameInCode()}>({Database.Usage}, {Session.Usage}, {_saga.Usage}, {_saga.Usage}.{_idMember}, {Cancellation.Usage}).ConfigureAwait(false);");
         Next?.GenerateCode(method, writer);
     }
 }
@@ -298,13 +253,10 @@ internal class UpdateSagaFrame : AsyncFrame
 /// the filter keys off it (not the saga document). Unguarded by version — see
 /// <see cref="MongoSagaOperations.DeleteSagaAsync{TSaga,TId}"/>.
 /// </summary>
-internal class DeleteSagaFrame : AsyncFrame
+internal class DeleteSagaFrame : MongoSessionFrame
 {
     private readonly Variable _sagaId;
     private readonly Variable _saga;
-    private Variable? _cancellation;
-    private Variable? _database;
-    private Variable? _session;
 
     public DeleteSagaFrame(Variable sagaId, Variable saga)
     {
@@ -316,24 +268,12 @@ internal class DeleteSagaFrame : AsyncFrame
         uses.Add(saga);
     }
 
-    public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
-    {
-        _session = chain.FindVariable(typeof(IClientSessionHandle));
-        yield return _session;
-
-        _database = chain.FindVariable(typeof(IMongoDatabase));
-        yield return _database;
-
-        _cancellation = chain.FindVariable(typeof(CancellationToken));
-        yield return _cancellation;
-    }
-
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
         writer.BlankLine();
         writer.WriteComment("Delete the completed saga document by _id on the MongoDB session (inside the outbox transaction)");
         writer.Write(
-            $"await {typeof(MongoSagaOperations).FullNameInCode()}.{nameof(MongoSagaOperations.DeleteSagaAsync)}<{_saga.VariableType.FullNameInCode()}, {_sagaId.VariableType.FullNameInCode()}>({_database!.Usage}, {_session!.Usage}, {_sagaId.Usage}, {_cancellation!.Usage}).ConfigureAwait(false);");
+            $"await {typeof(MongoSagaOperations).FullNameInCode()}.{nameof(MongoSagaOperations.DeleteSagaAsync)}<{_saga.VariableType.FullNameInCode()}, {_sagaId.VariableType.FullNameInCode()}>({Database.Usage}, {Session.Usage}, {_sagaId.Usage}, {Cancellation.Usage}).ConfigureAwait(false);");
         Next?.GenerateCode(method, writer);
     }
 }
