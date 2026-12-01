@@ -133,12 +133,13 @@ Three public entry points:
 
 Generic `[Entity]` loads and `Insert<T>`/`Update<T>`/`Store<T>`/`Delete<T>`/`IStorageAction<T>`
 return-value side effects for plain (non-saga) document types. `MongoDbPersistenceFrameProvider`'s
-write/load frame factories (`DetermineInsertFrame`/`DetermineUpdateFrame`/`DetermineStoreFrame`/
-`DetermineLoadFrame`) branch on `variable.VariableType.CanBeCastTo<Saga>()`: `Saga` subclasses keep
-the existing version-guarded saga frames untouched; everything else routes to the entity frames
-above. `DetermineDeleteFrame(Variable, …)` (the generic single-variable overload used by `Delete<T>`)
-and `DetermineStorageActionFrame` (used by `IStorageAction<T>`) are entity-only — sagas use the
-two-variable delete overload and never construct an `IStorageAction<T>`.
+write/load frame factories (`DetermineInsertFrame`/`DetermineUpdateFrame`/`DetermineLoadFrame`) branch
+on `variable.VariableType.CanBeCastTo<Saga>()`: `Saga` subclasses keep the existing version-guarded
+saga frames untouched; everything else routes to the entity frames above. `DetermineStoreFrame` (used
+by `Store<T>`), `DetermineStorageUpdateFrame` (used by `Update<T>`), `DetermineDeleteFrame(Variable, …)`
+(the generic single-variable overload used by `Delete<T>`) and `DetermineStorageActionFrame` (used by
+`IStorageAction<T>`) are entity-only — `SagaChain` calls `DetermineUpdateFrame` and the two-variable
+delete overload, and a saga type on any of the four throws at codegen (LD4, below).
 
 ### Saga Store Diagnostics Implementation
 
@@ -293,14 +294,20 @@ coercion, unlike Cosmos/RavenDb).
   serializer, no convention, no convention pack, and no behavior change for any type Wolverine does not persist. When Wolverine's
   convention names no member, `ResolveIdMember` takes the member the driver already maps as `_id` (`[BsonId]` on a member with a name
   of its own, or an application class map).
-- **Saga types are rejected on the generic storage-action paths (LD4, F7):** a non-saga handler returning `Delete<TSaga>` or
-  `IStorageAction<TSaga>` throws `InvalidOperationException` at codegen (host build — the guards sit in `DetermineDeleteFrame(Variable,
-  …)` and `DetermineStorageActionFrame`, which Wolverine reaches eagerly from `HandlerGraph.Compile` → `SideEffectPolicy`). Nothing
-  upstream guards this (`Delete.cs:22-26`, `IStorageAction.cs:23-34`, `Storage.cs:110-127` are all gated only by `CanPersist`, which this
-  provider hardcodes `true`), and before 1.0.1 those returns silently targeted the un-prefixed **entity** collection
-  (`orderfulfillmentsaga`) instead of `wolverine_saga_orderfulfillmentsaga`, with no `Saga.Version` guard. Routing them to the saga frames
-  was rejected: without a `SagaChain` there is no captured `oldVersion`, so it would trade a visible bug for silent OCC corruption. Sagas
-  are completed with `MarkCompleted()` from a saga handler. No sibling provider supports this path for sagas either.
+- **Saga types are rejected on the generic storage-action paths (LD4, F7):** a non-saga handler returning `Delete<TSaga>`,
+  `IStorageAction<TSaga>`, `Store<TSaga>` or `Update<TSaga>` throws `InvalidOperationException` at codegen (host build — the guards
+  sit in `DetermineDeleteFrame(Variable, …)`, `DetermineStorageActionFrame`, `DetermineStoreFrame` and `DetermineStorageUpdateFrame`,
+  which Wolverine reaches eagerly from `HandlerGraph.Compile` → `SideEffectPolicy`). Nothing upstream guards this (`Delete.cs:22-26`,
+  `Store.cs:22-26`, `Update.cs:22-31`, `IStorageAction.cs:23-34`, `Storage.cs:110-127` are all gated only by `CanPersist`, which this
+  provider hardcodes `true`). Before 1.0.1 the delete and storage-action returns silently targeted the un-prefixed **entity** collection
+  (`orderfulfillmentsaga`) instead of `wolverine_saga_orderfulfillmentsaga`, with no `Saga.Version` guard. `Store<TSaga>` and
+  `Update<TSaga>` reached the saga chain's version-guarded `UpdateSagaFrame`, which never inserts and has no version read to compare
+  against, so they threw `SagaConcurrencyException` on every delivery. `DetermineStorageUpdateFrame` is overridden for this reason: its
+  upstream default delegates to `DetermineUpdateFrame`, which `SagaChain` still needs for sagas (`IPersistenceFrameProvider.cs:104-128`).
+  Routing these returns to the saga frames, or to an unguarded upsert, was rejected: without a `SagaChain` there is no captured
+  `oldVersion`, so it would trade a visible bug for silent OCC corruption. Sagas are changed from a saga handler and completed there with
+  `MarkCompleted()`. Cosmos and RavenDb accept these returns for sagas as unguarded writes (a blind upsert or `StoreAsync`, and an
+  unconditional delete); this provider refuses them because such a write would bypass `Saga.Version`.
 - **Native id type:** `DetermineSagaIdType` resolves the saga's identity-member type (`Guid`/`string`/`int`/`long`) via `SagaChain.DetermineSagaIdMember`. Cosmos/RavenDb are string-only; this provider stores every type natively.
 - **`Saga.Version` optimistic concurrency (insert/update diverge):** insert (`InsertSagaFrame`) is unguarded and stamps `Version = 1` via `InsertOneAsync`. Update (`UpdateSagaFrame`) captures `oldVersion`, sets `Version = oldVersion + 1`, then `ReplaceOneAsync` with filter `(_id, oldVersion)`, `IsUpsert = false`; throws `SagaConcurrencyException` when `ModifiedCount == 0`. The new version is written into the POCO before the replace because MongoDB stores the saga directly (unlike RDBMS providers). Completion delete is unguarded (matches Wolverine's lightweight SQL provider `DatabaseSagaSchema`). Cosmos/RavenDb are last-write-wins; this provider's OCC matches the Marten/EF/lightweight-SQL approach.
 - **One collection per saga type:** `wolverine_saga_<lowercased-type-name>` (e.g. `wolverine_saga_orderfulfillmentsaga`). Idiomatic MongoDB — no cross-type `_id` collision. `ClearAllAsync`/`RebuildAsync` drop every collection matching the `wolverine_saga_` prefix. **Uniqueness precondition:** the name comes from `Type.Name`, so it is namespace-blind, generic-argument-blind and case-folded — two saga types with the same simple name would share a collection. `MongoConstants.SagaCollectionName` stays the pure default function; `MongoCollectionNaming.ResolveSaga`/`ClaimSaga` is the resolution point that layers mappings and collision detection over it, and library code never calls `MongoConstants` directly.

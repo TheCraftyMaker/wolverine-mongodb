@@ -36,6 +36,9 @@ The major version tracks Wolverine's major version.
   dropped by hand (`dropIndex("destination_1")`, `dropIndex("deliverBy_1")`) (#330).
 
 ### Fixed
+- **`Store<TSaga>` and `Update<TSaga>` from a non-saga handler stop the host at startup.** Like `Delete<TSaga>` and
+  `IStorageAction<TSaga>`, they are refused at code generation. They reached the version-guarded saga update, which never inserts,
+  so each delivery failed with a `SagaConcurrencyException`.
 - **The collection-name collision check reads compound-handler and middleware methods.** An `[Entity]`, `[All]`,
   `[FirstOrDefault]` or `[Queryable]` parameter on a `Before`, `Load` or `Validate` method, or on middleware registered before
   `UseMongoDbPersistence`, now stops the host start on a collision, instead of failing the first message that the handler receives.

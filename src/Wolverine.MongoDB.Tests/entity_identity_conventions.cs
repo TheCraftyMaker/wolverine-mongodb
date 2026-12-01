@@ -304,6 +304,37 @@ public class entity_identity_conventions
         (await CountAsync(typeof(RelicSaga))).ShouldBe(0);
     }
 
+    /// <summary>
+    /// <c>Store&lt;TSaga&gt;</c> from a plain handler reaches <c>DetermineStoreFrame</c>. The only saga
+    /// write that frame could emit is the version-guarded update, which never inserts and has no version
+    /// read to compare against, so a store of a new saga would fail with a misleading concurrency error
+    /// on every delivery. It throws at codegen like the delete and storage-action forms.
+    /// </summary>
+    [Fact]
+    public async Task store_of_a_saga_from_a_plain_handler_fails_at_codegen()
+    {
+        var text = await CodegenFailureTextAsync(typeof(RelicStoreHandler), typeof(RelicSaga));
+
+        text.ShouldContain("Cannot use Store<");
+        text.ShouldContain("from a non-saga handler:");
+        text.ShouldContain(nameof(RelicSaga));
+    }
+
+    /// <summary>
+    /// <c>Update&lt;TSaga&gt;</c> from a plain handler reaches <c>DetermineStorageUpdateFrame</c>, whose
+    /// default delegates to the saga chain's version-guarded update. Without a saga chain there is no
+    /// version read to guard on, so it throws at codegen too.
+    /// </summary>
+    [Fact]
+    public async Task update_of_a_saga_from_a_plain_handler_fails_at_codegen()
+    {
+        var text = await CodegenFailureTextAsync(typeof(RelicUpdateHandler), typeof(RelicSaga));
+
+        text.ShouldContain("Cannot use Update<");
+        text.ShouldContain("from a non-saga handler:");
+        text.ShouldContain(nameof(RelicSaga));
+    }
+
     // ── row 17: the runtime leg (TypeLoadMode.Static safety net) ──────────────────────
 
     /// <summary>
@@ -474,7 +505,7 @@ public static class VaultHandler
 }
 
 /// <summary>
-/// A saga used <b>only</b> as the illegal operand of the two storage-action guards — never started,
+/// A saga used <b>only</b> as the illegal operand of the storage-action guards — never started,
 /// never handled, never persisted.
 /// </summary>
 public class RelicSaga : Saga
@@ -506,6 +537,23 @@ public static class RelicStorageActionHandler
 {
     public static IStorageAction<RelicSaga> Handle(ArchiveRelic msg)
         => Storage.Delete(new RelicSaga { Id = msg.Id });
+}
+
+public record StashRelic(Guid Id);
+public record ReviseRelic(Guid Id);
+
+// Deliberately mis-shaped, and excluded from discovery for the same reason as RelicDeleteHandler.
+[WolverineIgnore]
+public static class RelicStoreHandler
+{
+    public static Store<RelicSaga> Handle(StashRelic msg) => Storage.Store(new RelicSaga { Id = msg.Id });
+}
+
+// Deliberately mis-shaped, and excluded from discovery for the same reason as RelicDeleteHandler.
+[WolverineIgnore]
+public static class RelicUpdateHandler
+{
+    public static Update<RelicSaga> Handle(ReviseRelic msg) => Storage.Update(new RelicSaga { Id = msg.Id });
 }
 
 /// <summary>

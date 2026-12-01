@@ -132,14 +132,39 @@ public class MongoDbPersistenceFrameProvider : IPersistenceFrameProvider
     public Frame DetermineDeleteFrame(Variable sagaId, Variable saga, IServiceContainer container)
         => new DeleteSagaFrame(sagaId, saga);
 
-    // For sagas this is inert: SagaChain never calls DetermineStoreFrame (it emits explicit
-    // Insert/Update/Delete, SagaChain.cs:395,423-424); the saga branch is retained only to satisfy the
-    // interface and route consistently to the version-guarded update. The live Store<T> path is the
-    // entity branch → MongoUpsertEntityFrame.
+    // Update<T> return value (Update.cs:30). SagaChain calls DetermineUpdateFrame for a saga it loaded
+    // itself; this entry point gets whatever a handler returned, with no version read to guard on.
+    // A saga here came from a plain handler's Update<TSaga>, and the version-guarded update would
+    // throw a SagaConcurrencyException for any saga not read at the same version, so it is refused.
+    public Frame DetermineStorageUpdateFrame(Variable entity, IServiceContainer container)
+    {
+        if (entity.VariableType.CanBeCastTo<Saga>())
+        {
+            throw new InvalidOperationException(
+                $"Cannot use Update<{entity.VariableType.FullNameInCode()}> from a non-saga handler: " +
+                "saga types are managed by Wolverine saga chains, which own the saga's identity, " +
+                "version guard, and collection. Change the saga from a saga handler instead.");
+        }
+
+        return new MongoUpsertEntityFrame(entity);
+    }
+
+    // Store<T> return value (Store.cs:26) is the only caller; SagaChain emits explicit
+    // Insert/Update/Delete. A saga here came from a plain handler's Store<TSaga>. An upsert into the
+    // saga collection would bypass the Saga.Version guard, and the guarded update never inserts, so it
+    // is refused.
     public Frame DetermineStoreFrame(Variable saga, IServiceContainer container)
-        => saga.VariableType.CanBeCastTo<Saga>()
-            ? DetermineUpdateFrame(saga, container)
-            : new MongoUpsertEntityFrame(saga);
+    {
+        if (saga.VariableType.CanBeCastTo<Saga>())
+        {
+            throw new InvalidOperationException(
+                $"Cannot use Store<{saga.VariableType.FullNameInCode()}> from a non-saga handler: " +
+                "saga types are managed by Wolverine saga chains, which own the saga's identity, " +
+                "version guard, and collection. Start and change the saga from a saga handler instead.");
+        }
+
+        return new MongoUpsertEntityFrame(saga);
+    }
 
     // Generic single-variable delete (Delete<T> return value, Delete.cs:26). Entity-only — sagas reach
     // delete through the two-variable overload above via SagaChain. The handed variable IS the entity
