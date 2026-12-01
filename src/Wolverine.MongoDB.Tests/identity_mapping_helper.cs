@@ -94,6 +94,25 @@ public class identity_mapping_helper
             () => MongoIdentityMapping.EnsureIdMember(typeof(HelperConflictDoc)));
     }
 
+    // ── a type the driver auto-mapped before alignment → message names the cause ──────
+
+    [Fact]
+    public void type_auto_mapped_by_the_driver_before_alignment_names_first_use_as_the_cause()
+    {
+        // What application code does when it builds a typed collection or a LINQ query for the type
+        // before the host aligns it: the driver registers an automatic map with no id member.
+        BsonClassMap.LookupClassMap(typeof(HelperDriverMappedDoc));
+
+        var ex = Should.Throw<InvalidOperationException>(
+            () => MongoIdentityMapping.EnsureIdMember(typeof(HelperDriverMappedDoc)));
+
+        ex.Message.ShouldContain(nameof(HelperDriverMappedDoc));
+        ex.Message.ShouldContain($"'{nameof(HelperDriverMappedDoc.HelperDriverMappedDocId)}'");
+        ex.Message.ShouldContain("first use of a type");
+        ex.Message.ShouldContain("[BsonId]");
+        ex.Message.ShouldContain("RegisterClassMap");
+    }
+
     // ── row 9: unresolvable identity member → ArgumentException, one message ──────────
 
     [Fact]
@@ -269,6 +288,12 @@ public class HelperConflictDoc
 {
     public Guid HelperConflictDocId { get; set; }
     public string Id { get; set; } = string.Empty;
+}
+
+public class HelperDriverMappedDoc
+{
+    public Guid HelperDriverMappedDocId { get; set; }
+    public string Note { get; set; } = string.Empty;
 }
 
 public class HelperNoIdDoc

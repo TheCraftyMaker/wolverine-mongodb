@@ -273,9 +273,23 @@ internal static class MongoIdentityMapping
         var map = BsonClassMap.LookupClassMap(documentType);
         if (map.IdMemberMap?.MemberName == idMember.Name) return;
 
+        // A map without an id member is most often the one the driver registers by itself the first time
+        // any code builds a typed collection, an index definition or a LINQ query for the type.
+        if (map.IdMemberMap == null)
+        {
+            throw new InvalidOperationException(
+                $"The BsonClassMap for {documentType.FullNameInCode()} maps no id member, but Wolverine " +
+                $"resolved '{idMember.Name}' as the identity member for MongoDB persistence. The driver " +
+                $"registers a class map automatically on the first use of a type, and a registered map " +
+                $"cannot be changed, so code that used {documentType.FullNameInCode()} before Wolverine " +
+                $"aligned it left this map behind. Put [BsonId] on '{idMember.Name}', or call " +
+                $"BsonClassMap.RegisterClassMap with a map that maps '{idMember.Name}' as the id member " +
+                "before the first use of the type.");
+        }
+
         throw new InvalidOperationException(
             $"The registered BsonClassMap for {documentType.FullNameInCode()} maps " +
-            $"'{map.IdMemberMap?.MemberName ?? "(no id member)"}' as the document _id, but Wolverine " +
+            $"'{map.IdMemberMap.MemberName}' as the document _id, but Wolverine " +
             $"resolved '{idMember.Name}' as the identity member for MongoDB persistence. Align them " +
             $"by putting [BsonId] on '{idMember.Name}', or by registering a class map that maps " +
             $"'{idMember.Name}' as the id member.");
