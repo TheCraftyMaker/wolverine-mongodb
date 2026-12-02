@@ -1,12 +1,12 @@
 namespace Wolverine.MongoDB.Internals;
 
-/// <summary>
-/// Runs the units of a recovery tick (steps, listeners or destinations) one after another. A unit that throws goes to
-/// <c>logFailure</c> and the units after it still run, so one failing unit does not stop the rest of the tick.
-/// Cancellation is not a failure: it is not logged, and it ends the run.
-/// </summary>
 internal static class RecoveryIsolation
 {
+    /// <summary>
+    /// Runs the units of a recovery tick (steps, listeners or destinations) one after another. A unit that throws goes to
+    /// <paramref name="logFailure"/> and the units after it still run, so one failing unit does not stop the rest of the tick.
+    /// Once <paramref name="token"/> is cancelled, no unit starts, and an exception is not logged: it ends the run.
+    /// </summary>
     public static async Task RunEachAsync<T>(IEnumerable<T> units, Func<T, CancellationToken, Task> recover,
         Action<Exception, T> logFailure, CancellationToken token)
     {

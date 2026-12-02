@@ -45,6 +45,8 @@ public class recovery_isolation
         var outcome = await runRecoveryAsync(Fault.None);
 
         outcome.DeadLetters.ShouldBe(0);
+        outcome.UnclaimedGoodOutgoing.ShouldBe(0);
+        outcome.UnclaimedGoodIncoming.ShouldBe(0);
         outcome.Errors.ShouldBeEmpty();
     }
 
