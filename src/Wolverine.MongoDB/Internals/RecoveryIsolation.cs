@@ -1,9 +1,9 @@
 namespace Wolverine.MongoDB.Internals;
 
 /// <summary>
-/// Runs the units of one recovery tick (a step, a listener, a destination) one after the other. A unit that throws is
-/// logged through <c>logFailure</c> and the units after it still run, so one bad unit cannot stop the rest of the tick
-/// on every tick (#359). Cancellation is not a failure: it is not logged and it ends the run.
+/// Runs the units of a recovery tick (steps, listeners or destinations) one after another. A unit that throws goes to
+/// <c>logFailure</c> and the units after it still run, so one failing unit does not stop the rest of the tick (#359).
+/// Cancellation is not a failure: it is not logged, and it ends the run.
 /// </summary>
 internal static class RecoveryIsolation
 {

@@ -28,16 +28,15 @@ public class recovery_isolation
     private readonly AppFixture _fixture;
     public recovery_isolation(AppFixture fixture) => _fixture = fixture;
 
-    [Flags]
     private enum Fault
     {
-        None = 0,
-        UnsendableOutboxRow = 1,
-        UnreadableInboxRow = 2,
+        None,
+        UnsendableOutboxRow,
+        UnreadableInboxRow,
 
         // A receivedAt or destination that is not a string fails the distinct read, so the whole step throws.
-        BrokenIncomingStep = 4,
-        BrokenOutgoingStep = 8
+        BrokenIncomingStep,
+        BrokenOutgoingStep
     }
 
     [Fact]
@@ -60,61 +59,51 @@ public class recovery_isolation
     [Fact]
     public async Task an_unsendable_outbox_row_does_not_stop_recovery_of_another_destination()
     {
-        var outcome = await runRecoveryAsync(Fault.UnsendableOutboxRow);
+        var expected = UnsendableDestination.ToString();
+        var outcome = await runRecoveryAsync(Fault.UnsendableOutboxRow, expected);
 
         outcome.UnclaimedGoodOutgoing.ShouldBe(0);
+        outcome.Errors.ShouldContain(x => x.Contains(expected));
+        outcome.FaultRowGloballyOwned.ShouldBeTrue();
     }
 
     [Fact]
     public async Task an_unreadable_inbox_row_does_not_stop_the_other_listener_the_outbox_or_replay()
     {
-        var outcome = await runRecoveryAsync(Fault.UnreadableInboxRow);
+        var expected = PoisonListener.ToString();
+        var outcome = await runRecoveryAsync(Fault.UnreadableInboxRow, expected);
 
         outcome.UnclaimedGoodIncoming.ShouldBe(0);
         outcome.UnclaimedGoodOutgoing.ShouldBe(0);
         outcome.DeadLetters.ShouldBe(0);
-    }
-
-    [Fact]
-    public async Task an_unsendable_outbox_row_is_logged_by_destination_and_stays_globally_owned()
-    {
-        var outcome = await runRecoveryAsync(Fault.UnsendableOutboxRow, UnsendableDestination.ToString());
-
-        outcome.Errors.ShouldContain(x => x.Contains(UnsendableDestination.ToString()));
-        outcome.FaultRowsGloballyOwned.ShouldBe(1);
-    }
-
-    [Fact]
-    public async Task an_unreadable_inbox_row_is_logged_by_listener_and_stays_globally_owned()
-    {
-        var outcome = await runRecoveryAsync(Fault.UnreadableInboxRow, PoisonListener.ToString());
-
-        outcome.Errors.ShouldContain(x => x.Contains(PoisonListener.ToString()));
-        outcome.FaultRowsGloballyOwned.ShouldBe(1);
+        outcome.Errors.ShouldContain(x => x.Contains(expected));
+        outcome.FaultRowGloballyOwned.ShouldBeTrue();
     }
 
     [Fact]
     public async Task a_failing_incoming_step_does_not_stop_the_outbox_or_replay()
     {
-        var outcome = await runRecoveryAsync(Fault.BrokenIncomingStep, "incoming recovery");
+        const string expected = "Recovery step incoming recovery failed";
+        var outcome = await runRecoveryAsync(Fault.BrokenIncomingStep, expected);
 
         outcome.UnclaimedGoodOutgoing.ShouldBe(0);
         outcome.DeadLetters.ShouldBe(0);
-        outcome.Errors.ShouldContain(x => x.Contains("Recovery step incoming recovery failed"));
+        outcome.Errors.ShouldContain(x => x.Contains(expected));
     }
 
     [Fact]
     public async Task a_failing_outgoing_step_does_not_stop_dead_letter_replay()
     {
-        var outcome = await runRecoveryAsync(Fault.BrokenOutgoingStep, "outgoing recovery");
+        const string expected = "Recovery step outgoing recovery failed";
+        var outcome = await runRecoveryAsync(Fault.BrokenOutgoingStep, expected);
 
         outcome.UnclaimedGoodIncoming.ShouldBe(0);
         outcome.DeadLetters.ShouldBe(0);
-        outcome.Errors.ShouldContain(x => x.Contains("Recovery step outgoing recovery failed"));
+        outcome.Errors.ShouldContain(x => x.Contains(expected));
     }
 
     [Fact]
-    public async Task a_recovery_tick_cancelled_by_shutdown_logs_no_error()
+    public async Task a_tick_on_a_cancelled_token_runs_no_step_and_logs_no_error()
     {
         var ct = TestContext.Current.CancellationToken;
         await _fixture.ClearAll();
@@ -132,8 +121,10 @@ public class recovery_isolation
         long DeadLetters,
         long UnclaimedGoodOutgoing,
         long UnclaimedGoodIncoming,
-        long FaultRowsGloballyOwned,
-        IReadOnlyList<string> Errors);
+        IReadOnlyList<string> Errors)
+    {
+        public bool FaultRowGloballyOwned { get; init; }
+    }
 
     private Task<IHost> startHostAsync(ConcurrentQueue<string> errors, CancellationToken ct)
         => Host.CreateDefaultBuilder()
@@ -150,10 +141,10 @@ public class recovery_isolation
             }).StartAsync(ct);
 
     /// <summary>
-    /// Runs the recovery loop until everything the faults leave recoverable is recovered and every expected error text
-    /// was logged, or 8 seconds pass.
+    /// Runs the recovery loop until everything the fault leaves recoverable is recovered and the expected error text was
+    /// logged, or 8 seconds pass.
     /// </summary>
-    private async Task<Outcome> runRecoveryAsync(Fault faults, params string[] expectedErrors)
+    private async Task<Outcome> runRecoveryAsync(Fault fault, string? expectedError = null)
     {
         var ct = TestContext.Current.CancellationToken;
         await _fixture.ClearAll();
@@ -181,26 +172,25 @@ public class recovery_isolation
         goodIncoming.OwnerId = MongoConstants.AnyNode;
         await store.Inbox.StoreIncomingAsync(goodIncoming);
 
-        Guid? strayOutgoingId = null;
-        string? poisonIncomingId = null;
+        Func<Task<bool>> faultRowGloballyOwned = () => Task.FromResult(false);
 
-        if (faults.HasFlag(Fault.UnsendableOutboxRow))
+        switch (fault)
         {
-            var stray = ObjectMother.Envelope();
-            stray.Destination = UnsendableDestination;
-            await store.Outbox.StoreOutgoingAsync(stray, MongoConstants.AnyNode);
-            strayOutgoingId = stray.Id;
-        }
+            case Fault.UnsendableOutboxRow:
+                var stray = ObjectMother.Envelope();
+                stray.Destination = UnsendableDestination;
+                await store.Outbox.StoreOutgoingAsync(stray, MongoConstants.AnyNode);
+                faultRowGloballyOwned = async () => await store.Outgoing.CountDocumentsAsync(
+                    x => x.Id == stray.Id && x.OwnerId == MongoConstants.AnyNode, cancellationToken: ct) == 1;
+                break;
 
-        if (faults.HasFlag(Fault.UnreadableInboxRow))
-        {
-            // A body that does not deserialize: loading the page for this listener throws.
-            var envelopeId = Guid.NewGuid();
-            poisonIncomingId = envelopeId.ToString();
-            await database.GetCollection<IncomingMessage>(MongoConstants.IncomingCollection)
-                .InsertOneAsync(new IncomingMessage
+            case Fault.UnreadableInboxRow:
+                // A body that does not deserialize: loading the page for this listener throws.
+                var envelopeId = Guid.NewGuid();
+                var poisonId = envelopeId.ToString();
+                await store.Incoming.InsertOneAsync(new IncomingMessage
                 {
-                    Id = poisonIncomingId,
+                    Id = poisonId,
                     EnvelopeId = envelopeId,
                     Status = EnvelopeStatus.Incoming,
                     OwnerId = MongoConstants.AnyNode,
@@ -208,33 +198,34 @@ public class recovery_isolation
                     MessageType = "poison",
                     ReceivedAt = PoisonListener.ToString()
                 }, cancellationToken: ct);
-        }
+                faultRowGloballyOwned = async () => await store.Incoming.CountDocumentsAsync(
+                    x => x.Id == poisonId && x.OwnerId == MongoConstants.AnyNode, cancellationToken: ct) == 1;
+                break;
 
-        if (faults.HasFlag(Fault.BrokenIncomingStep))
-        {
-            await database.GetCollection<BsonDocument>(MongoConstants.IncomingCollection).InsertOneAsync(new BsonDocument
-            {
-                ["_id"] = "broken-incoming-step",
-                ["status"] = nameof(EnvelopeStatus.Incoming),
-                ["ownerId"] = MongoConstants.AnyNode,
-                ["receivedAt"] = 42
-            }, cancellationToken: ct);
-        }
+            case Fault.BrokenIncomingStep:
+                await database.GetCollection<BsonDocument>(MongoConstants.IncomingCollection).InsertOneAsync(new BsonDocument
+                {
+                    ["_id"] = "broken-incoming-step",
+                    ["status"] = nameof(EnvelopeStatus.Incoming),
+                    ["ownerId"] = MongoConstants.AnyNode,
+                    ["receivedAt"] = 42
+                }, cancellationToken: ct);
+                break;
 
-        if (faults.HasFlag(Fault.BrokenOutgoingStep))
-        {
-            await database.GetCollection<BsonDocument>(MongoConstants.OutgoingCollection).InsertOneAsync(new BsonDocument
-            {
-                ["ownerId"] = MongoConstants.AnyNode,
-                ["destination"] = 42
-            }, cancellationToken: ct);
+            case Fault.BrokenOutgoingStep:
+                await database.GetCollection<BsonDocument>(MongoConstants.OutgoingCollection).InsertOneAsync(new BsonDocument
+                {
+                    ["ownerId"] = MongoConstants.AnyNode,
+                    ["destination"] = 42
+                }, cancellationToken: ct);
+                break;
         }
 
         bool done(Outcome outcome)
             => outcome.DeadLetters == 0
-               && (faults.HasFlag(Fault.BrokenOutgoingStep) || outcome.UnclaimedGoodOutgoing == 0)
-               && (faults.HasFlag(Fault.BrokenIncomingStep) || outcome.UnclaimedGoodIncoming == 0)
-               && expectedErrors.All(expected => outcome.Errors.Any(x => x.Contains(expected)));
+               && (fault == Fault.BrokenOutgoingStep || outcome.UnclaimedGoodOutgoing == 0)
+               && (fault == Fault.BrokenIncomingStep || outcome.UnclaimedGoodIncoming == 0)
+               && (expectedError is null || outcome.Errors.Any(x => x.Contains(expectedError)));
 
         var agent = new MongoDbDurabilityAgent(host.GetRuntime(), store);
         await agent.StartAsync(ct);
@@ -242,11 +233,11 @@ public class recovery_isolation
         try
         {
             var deadline = DateTime.UtcNow.AddSeconds(8);
-            outcome = await readOutcomeAsync(store, goodOutgoing.Id, strayOutgoingId, poisonIncomingId, errors, ct);
+            outcome = await readOutcomeAsync(store, goodOutgoing.Id, errors, ct);
             while (!done(outcome) && DateTime.UtcNow < deadline)
             {
                 await Task.Delay(100, ct);
-                outcome = await readOutcomeAsync(store, goodOutgoing.Id, strayOutgoingId, poisonIncomingId, errors, ct);
+                outcome = await readOutcomeAsync(store, goodOutgoing.Id, errors, ct);
             }
         }
         finally
@@ -254,41 +245,24 @@ public class recovery_isolation
             await agent.StopAsync(CancellationToken.None);
         }
 
-        return outcome;
+        return outcome with { FaultRowGloballyOwned = await faultRowGloballyOwned() };
     }
 
-    private async Task<Outcome> readOutcomeAsync(MongoDbMessageStore store, Guid goodOutgoingId, Guid? strayOutgoingId,
-        string? poisonIncomingId, ConcurrentQueue<string> errors, CancellationToken ct)
+    private static async Task<Outcome> readOutcomeAsync(MongoDbMessageStore store, Guid goodOutgoingId,
+        ConcurrentQueue<string> errors, CancellationToken ct)
     {
-        var database = _fixture.Client.GetDatabase(AppFixture.DatabaseName);
-        var outgoing = database.GetCollection<OutgoingMessage>(MongoConstants.OutgoingCollection);
-        var incoming = database.GetCollection<IncomingMessage>(MongoConstants.IncomingCollection);
-
         var deadLetters = (await store.Admin.FetchCountsAsync()).DeadLetter;
 
         // Recovery claims a row for this node before it hands it on, so "still owned by any node" means "not recovered".
-        var unclaimedOutgoing = await outgoing.CountDocumentsAsync(
+        var unclaimedOutgoing = await store.Outgoing.CountDocumentsAsync(
             x => x.Id == goodOutgoingId && x.OwnerId == MongoConstants.AnyNode, cancellationToken: ct);
 
-        var unclaimedIncoming = await incoming.CountDocumentsAsync(x => x.ReceivedAt == GoodListener.ToString()
-                                                                        && x.OwnerId == MongoConstants.AnyNode
-                                                                        && x.Status == EnvelopeStatus.Incoming,
+        var unclaimedIncoming = await store.Incoming.CountDocumentsAsync(x => x.ReceivedAt == GoodListener.ToString()
+                                                                              && x.OwnerId == MongoConstants.AnyNode
+                                                                              && x.Status == EnvelopeStatus.Incoming,
             cancellationToken: ct);
 
-        var faultRowsGloballyOwned = 0L;
-        if (strayOutgoingId is { } strayId)
-        {
-            faultRowsGloballyOwned += await outgoing.CountDocumentsAsync(
-                x => x.Id == strayId && x.OwnerId == MongoConstants.AnyNode, cancellationToken: ct);
-        }
-
-        if (poisonIncomingId is not null)
-        {
-            faultRowsGloballyOwned += await incoming.CountDocumentsAsync(
-                x => x.Id == poisonIncomingId && x.OwnerId == MongoConstants.AnyNode, cancellationToken: ct);
-        }
-
-        return new Outcome(deadLetters, unclaimedOutgoing, unclaimedIncoming, faultRowsGloballyOwned, errors.ToArray());
+        return new Outcome(deadLetters, unclaimedOutgoing, unclaimedIncoming, errors.ToArray());
     }
 
     /// <summary>Records the errors this library logs.</summary>
