@@ -88,20 +88,20 @@ public class MongoDbPersistenceFrameProvider : IPersistenceFrameProvider
 
     // Resolve the saga's native identity-member type (Guid/int/long/string) via Wolverine's own
     // resolver — the same call the built-in lightweight provider uses
-    // (LightweightSagaPersistenceFrameProvider.cs:80-82). No hand-rolled reflection.
+    // (LightweightSagaPersistenceFrameProvider.cs:131). No hand-rolled reflection.
     //
     // Delegates to MongoIdentityMapping.ResolveIdMember so identity resolution has exactly ONE code
     // path and one message across the provider and every saga/entity frame.
     //
     // Scope: core only consults this on the envelope-header-only identity path
-    // (SagaChain.cs:290-292, the SagaIdMember == null branch). Messages that carry a saga-id
+    // (SagaChain.cs:311-312, the SagaIdMember == null branch). Messages that carry a saga-id
     // member resolve the type from that member directly via PullSagaIdFromMessageFrame, so the
     // load/delete frames key _id off whatever typed sagaId variable they are handed regardless.
     // GetRawMemberType() is non-null by construction — see UpdateSagaFrame's constructor.
     public Type DetermineSagaIdType(Type sagaType, IServiceContainer container)
         => MongoIdentityMapping.ResolveIdMember(sagaType).GetRawMemberType()!;
 
-    // Used for sagas AND [Entity] parameter loads (EntityAttribute.cs:165). Branch saga-vs-entity:
+    // Used for sagas AND [Entity] parameter loads (EntityAttribute.cs:233). Branch saga-vs-entity:
     // Saga subclasses keep the version-aware saga load; plain entities get the simple entity load.
     public Frame DetermineLoadFrame(IServiceContainer container, Type sagaType, Variable sagaId)
         => sagaType.CanBeCastTo<Saga>()
@@ -188,7 +188,7 @@ public class MongoDbPersistenceFrameProvider : IPersistenceFrameProvider
         return new MongoDeleteEntityByVariableFrame(variable);
     }
 
-    // Generic IStorageAction<T>/UnitOfWork<T> return value (IStorageAction.cs:27,:96). Entity-only.
+    // Generic IStorageAction<T>/UnitOfWork<T> return value (IStorageAction.cs:34,:112). Entity-only.
     // Mirrors RavenDb/Cosmos's MethodCall-to-a-static-applier pattern: codegen auto-resolves
     // IMongoDatabase (0), IClientSessionHandle (1) and CancellationToken (3) from the chain's
     // variables; we set only Arguments[2] = action. The applier runs on the TransactionalFrame session
@@ -199,7 +199,7 @@ public class MongoDbPersistenceFrameProvider : IPersistenceFrameProvider
     public Frame DetermineStorageActionFrame(Type entityType, Variable action, IServiceContainer container)
     {
         // Same rejection as the single-variable DetermineDeleteFrame above, for the
-        // IStorageAction<TSaga> form (IStorageAction.cs:23-27, Storage.cs:63-74, also gated only by
+        // IStorageAction<TSaga> form (IStorageAction.cs:23-34, Storage.cs:112-124, also gated only by
         // CanPersist). Guard first: nothing may be constructed for a saga on this path.
         if (entityType.CanBeCastTo<Saga>())
         {

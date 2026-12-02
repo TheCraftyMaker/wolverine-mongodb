@@ -23,12 +23,13 @@ public partial class MongoDbMessageStore : IMessageInbox
     /// A batch store is all-or-nothing: either every envelope persists or none does.
     /// <para>
     /// <c>DurableReceiver</c> re-posts the whole batch through its per-envelope path after a
-    /// <see cref="DuplicateIncomingEnvelopeException"/> (<c>DurableReceiver.cs:706-717</c>), and
-    /// that path <em>completes</em> a duplicate at the listener without enqueuing it (<c>:522</c>,
-    /// <c>:530</c>). A partially-persisted batch therefore strands its fresh envelopes: stored,
-    /// owned by this live node, never handled, and invisible to orphan recovery (which matches only
+    /// <see cref="DuplicateIncomingEnvelopeException"/> (<c>DurableReceiver.cs:1927-1938</c>), and
+    /// that path <em>completes</em> a duplicate at the listener without enqueuing it
+    /// (<c>:1608-1613</c>, <c>handleDuplicateIncomingEnvelope</c> at <c>:1667</c>). A partially-persisted batch
+    /// therefore strands its fresh envelopes: stored, owned by this live node, never handled, and
+    /// invisible to orphan recovery (which matches only
     /// <c>OwnerId == AnyNode</c>). Transaction-wrapping restores the RDBMS provider's contract
-    /// (<c>MessageDatabase.Incoming.cs:174-213</c>).
+    /// (<c>MessageDatabase.Incoming.cs:563-659</c>).
     /// </para>
     /// </summary>
     public async Task StoreIncomingAsync(IReadOnlyList<Envelope> envelopes)

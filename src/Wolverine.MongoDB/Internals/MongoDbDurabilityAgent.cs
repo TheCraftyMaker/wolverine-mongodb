@@ -235,12 +235,12 @@ public class MongoDbDurabilityAgent : IAgent
     /// Cancels, then awaits all four loops (bounded) before disposing their CancellationTokenSources.
     /// Once this returns, no new recovery-tick claim writes will be issued, so the node document
     /// delete that follows (NodeAgentController.StopAsync -> stopAllAgentsAsync,
-    /// external/wolverine/src/Wolverine/Runtime/Agents/NodeAgentController.cs:120,136) is safe.
+    /// external/wolverine/src/Wolverine/Runtime/Agents/NodeAgentController.cs:289-310) is safe.
     ///
     /// This shrinks but cannot close the shutdown-ordering window: WolverineRuntime.HostService
     /// releases this node's ownership (ReleaseAllOwnershipAsync,
-    /// external/wolverine/src/Wolverine/Runtime/WolverineRuntime.HostService.cs:390) BEFORE
-    /// tearing down agents (:412), so a tick already in flight at :390 can still re-claim
+    /// external/wolverine/src/Wolverine/Runtime/WolverineRuntime.HostService.cs:750) BEFORE
+    /// tearing down agents (teardownAgentsAsync, :772), so a tick already in flight at :750 can still re-claim
     /// envelopes before it observes cancellation here. That ordering belongs to Wolverine core,
     /// not this provider — document it, don't try to compensate for it.
     /// </summary>

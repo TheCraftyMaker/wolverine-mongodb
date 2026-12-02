@@ -49,7 +49,7 @@ public partial class MongoDbMessageStore : IDeadLetters
     {
         var b = Builders<DeadLetterMessage>.Filter;
         var filter = b.Empty;
-        // MessageIds takes precedence over every other option (DeadLetterEnvelopeQuery.cs:32-35),
+        // MessageIds takes precedence over every other option (DeadLetterEnvelopeQuery.cs:158-161),
         // and matches all documents for those envelope ids — so DiscardAsync deletes all of them
         // and ReplayAsync flags all of them, matching MessageDatabase.DeadLetterAdminService.
         if (query.MessageIds is { Length: > 0 }) return ForEnvelopeIds(query.MessageIds);
@@ -69,7 +69,7 @@ public partial class MongoDbMessageStore : IDeadLetters
 
     /// <summary>
     /// Returns one dead letter for the envelope id. The signature admits only one, and the RDBMS
-    /// reference reads the first matching row (<c>MessageDatabase.DeadLetters.cs:9-26</c>); when an
+    /// reference reads the first matching row (<c>MessageDatabase.DeadLetters.cs:9-25</c>); when an
     /// envelope has a dead letter per destination the sort makes which one deterministic. Use
     /// <see cref="QueryAsync"/> to see them all.
     /// </summary>
@@ -233,7 +233,7 @@ public partial class MongoDbMessageStore : IDeadLetters
     /// <summary>
     /// Applies the new body to every dead letter for the envelope id and flags them replayable,
     /// matching the RDBMS reference, which updates every row sharing the id
-    /// (<c>MessageDatabase.DeadLetterAdminService.cs:201-221</c>).
+    /// (<c>MessageDatabase.DeadLetterAdminService.cs:452-472</c>).
     /// <para>
     /// The body is re-serialized per document rather than copying one blob across all of them: a
     /// MongoDB dead letter's body carries its own <c>Destination</c>, so a shared blob would make

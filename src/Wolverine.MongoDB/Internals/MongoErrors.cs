@@ -33,7 +33,7 @@ internal static class MongoErrors
     /// </para>
     /// <para>
     /// Returns <c>false</c> when the exception carries <em>any</em> non-duplicate write error: a
-    /// mixed failure must surface as itself so <c>DurableReceiver.cs:718</c> pauses the listener
+    /// mixed failure must surface as itself so <c>DurableReceiver.cs:1614-1618</c> pauses the listener
     /// and runs the inbox-unavailable path instead of being reported as a duplicate.
     /// </para>
     /// </summary>

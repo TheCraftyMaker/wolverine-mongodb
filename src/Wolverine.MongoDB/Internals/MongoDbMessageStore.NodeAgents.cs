@@ -166,7 +166,7 @@ public partial class MongoDbMessageStore : INodeAgentPersistence
     // Wolverine's caller, NodeAgentController.StopAgentAsync, always passes its own UniqueNodeId
     // ("remove MY claim") and issues the removal even when this node was never running the agent (it
     // sits outside the Agents.TryGetValue guard). This scoping is a hard requirement rather than
-    // defence in depth: core carries a removeAssignment: false path (NodeAgentController.cs:511,
+    // defence in depth: core carries a removeAssignment: false path (NodeAgentController.cs:564-570,
     // called from Reconcile.cs:176) because an unscoped delete let a leader read the agent as
     // unassigned and place it again, starting a duplicate. Every provider filters on both, the
     // five SQL ones on id and node_id, RavenDb and Cosmos on a NodeId comparison added for GH-4407;

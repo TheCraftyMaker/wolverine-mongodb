@@ -244,7 +244,7 @@ public static class MongoEntityOperations
 /// Loads an entity document from MongoDB by <c>_id</c> on the Wolverine-managed session for the
 /// <c>[Entity]</c> parameter-load path. Exposes the loaded entity as its single created
 /// <see cref="Variable"/>, which Wolverine core consumes via
-/// <c>frame.Creates.First(x =&gt; x.VariableType == parameterType)</c> (EntityAttribute.cs:167) — the
+/// <c>frame.Creates.First(x =&gt; x.VariableType == parameterType)</c> (EntityAttribute.cs:171) — the
 /// same contract the saga <c>LoadSagaFrame</c> and RavenDb's <c>LoadDocumentFrame</c> satisfy. Returns
 /// <c>null</c> when the document is absent; core owns the not-found / <c>Required</c> short-circuit.
 /// </summary>
