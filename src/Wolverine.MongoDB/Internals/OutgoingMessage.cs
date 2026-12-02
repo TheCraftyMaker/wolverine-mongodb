@@ -22,7 +22,7 @@ public class OutgoingMessage
     [BsonId]
     [BsonGuidRepresentation(GuidRepresentation.Standard)]
     public Guid Id { get; set; }
-    [BsonElement("ownerId")] public int OwnerId { get; set; }
+    [BsonElement(MongoConstants.OwnerIdElement)] public int OwnerId { get; set; }
     [BsonElement("destination")] public string? Destination { get; set; }
     [BsonElement("deliverBy")] [BsonRepresentation(BsonType.DateTime)] public DateTimeOffset? DeliverBy { get; set; }
     [BsonElement("body")] public byte[] Body { get; set; } = [];

@@ -47,7 +47,7 @@ public class MongoDbEnvelopeTransaction : IEnvelopeTransaction
         // any subsequent write (PersistOutgoingAsync) would then throw "Transaction has
         // been aborted". To avoid poisoning the transaction, detect a duplicate via a
         // transaction-consistent READ and only insert the handled marker when absent.
-        if (await _store.ExistsAsync(_session, envelope, cancellation).ConfigureAwait(false))
+        if (await _store.ExistsAsync(_session, envelope, cancellation))
         {
             return false;
         }
@@ -72,7 +72,7 @@ public class MongoDbEnvelopeTransaction : IEnvelopeTransaction
     {
         if (_session.IsInTransaction)
         {
-            await _session.AbortTransactionAsync().ConfigureAwait(false);
+            await _session.AbortTransactionAsync();
         }
     }
 }

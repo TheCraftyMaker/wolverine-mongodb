@@ -9,7 +9,7 @@ public partial class MongoDbMessageStore
 
     private Guid NodeId => _options.UniqueNodeId;
 
-    private async Task<bool> TryAttainAsync(string lockId, CancellationToken token)
+    private async Task<bool> tryAttainAsync(string lockId, CancellationToken token)
     {
         var now = DateTime.UtcNow;
         var b = Builders<LockDocument>.Filter;
@@ -38,7 +38,7 @@ public partial class MongoDbMessageStore
         }
     }
 
-    private Task ReleaseAsync(string lockId)
+    private Task releaseLockAsync(string lockId)
         => Locks.DeleteOneAsync(Builders<LockDocument>.Filter.And(
             Builders<LockDocument>.Filter.Eq(x => x.Id, lockId),
             Builders<LockDocument>.Filter.Eq(x => x.NodeId, NodeId)));
@@ -63,13 +63,13 @@ public partial class MongoDbMessageStore
     private static TimeSpan leaseMargin(TimeSpan lease) => TimeSpan.FromTicks(lease.Ticks / 4);
 
     public Task<bool> TryAttainLeadershipLockAsync(CancellationToken token)
-        => TryAttainAsync(MongoConstants.LeaderLockId, token);
+        => tryAttainAsync(MongoConstants.LeaderLockId, token);
 
     public async Task ReleaseLeadershipLockAsync()
     {
         try
         {
-            await ReleaseAsync(MongoConstants.LeaderLockId);
+            await releaseLockAsync(MongoConstants.LeaderLockId);
         }
         finally
         {
@@ -79,7 +79,7 @@ public partial class MongoDbMessageStore
     }
 
     internal Task<bool> TryAttainScheduledJobLockAsync(CancellationToken token)
-        => TryAttainAsync(MongoConstants.ScheduledLockId, token);
+        => tryAttainAsync(MongoConstants.ScheduledLockId, token);
 
-    internal Task ReleaseScheduledJobLockAsync() => ReleaseAsync(MongoConstants.ScheduledLockId);
+    internal Task ReleaseScheduledJobLockAsync() => releaseLockAsync(MongoConstants.ScheduledLockId);
 }

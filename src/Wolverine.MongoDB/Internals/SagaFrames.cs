@@ -61,7 +61,7 @@ public static class MongoSagaOperations
     {
         var collection = sagaCollection<TSaga>(database);
         return collection
-            .Find(session, Builders<TSaga>.Filter.Eq("_id", sagaId))
+            .Find(session, Builders<TSaga>.Filter.Eq(MongoConstants.IdElement, sagaId))
             .FirstOrDefaultAsync(cancellationToken);
     }
 
@@ -106,12 +106,11 @@ public static class MongoSagaOperations
         saga.Version = oldVersion + 1;
 
         var filter = Builders<TSaga>.Filter.And(
-            Builders<TSaga>.Filter.Eq("_id", sagaId),
+            Builders<TSaga>.Filter.Eq(MongoConstants.IdElement, sagaId),
             Builders<TSaga>.Filter.Eq(x => x.Version, oldVersion));
 
         var result = await collection
-            .ReplaceOneAsync(session, filter, saga, new ReplaceOptions { IsUpsert = false }, cancellationToken)
-            .ConfigureAwait(false);
+            .ReplaceOneAsync(session, filter, saga, new ReplaceOptions { IsUpsert = false }, cancellationToken);
 
         // ModifiedCount == 0 means no document was at (_id, oldVersion). ModifiedCount (rather than
         // MatchedCount) is correct here precisely because the replacement always changes the Version
@@ -137,7 +136,7 @@ public static class MongoSagaOperations
         var collection = sagaCollection<TSaga>(database);
         return collection.DeleteOneAsync(
             session,
-            Builders<TSaga>.Filter.Eq("_id", sagaId),
+            Builders<TSaga>.Filter.Eq(MongoConstants.IdElement, sagaId),
             cancellationToken: cancellationToken);
     }
 }

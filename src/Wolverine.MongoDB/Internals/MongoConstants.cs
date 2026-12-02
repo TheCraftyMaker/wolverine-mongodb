@@ -19,6 +19,10 @@ public static class MongoConstants
     public const string ScheduledLockId = "scheduled-jobs";
     public const string NodeCounterId = "node_number";
 
+    // Element names the raw-BSON and untyped-filter code paths must spell exactly as the document classes map them.
+    public const string IdElement = "_id";
+    public const string OwnerIdElement = "ownerId";
+
     // owner id meaning "any node" — matches Wolverine's TransportConstants.AnyNode (0)
     public const int AnyNode = 0;
 

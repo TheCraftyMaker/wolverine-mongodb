@@ -10,7 +10,7 @@ namespace Wolverine.MongoDB.Tests;
 /// <summary>
 /// <see cref="DeadLetterEnvelopeQuery.Replayable"/> (WolverineFx 6.22+) is tri-state: <c>null</c>
 /// filters nothing, <c>true</c> selects only letters already flagged for replay, <c>false</c> only the
-/// stuck ones. It flows through the single <c>DlqFilter</c> builder, so <c>QueryAsync</c> (page AND
+/// stuck ones. It flows through the single <c>deadLetterFilter</c> builder, so <c>QueryAsync</c> (page AND
 /// <c>TotalCount</c>), <c>DiscardAsync</c> and <c>ReplayAsync</c> honour it identically — and
 /// <c>MessageIds</c> keeps its documented precedence over every other option, this one included.
 /// The upstream <c>DeadLetterAdminCompliance.query_by_replayable_flag</c> covers the query surface

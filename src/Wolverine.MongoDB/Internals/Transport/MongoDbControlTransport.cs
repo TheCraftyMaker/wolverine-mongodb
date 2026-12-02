@@ -90,6 +90,7 @@ internal class MongoDbControlTransport : ITransport, IAsyncDisposable
         }
         catch (TaskCanceledException)
         {
+            // Shutting down: the drain was cancelled, and the delete block is disposed below.
         }
 
         _deleteBlock.SafeDispose();

@@ -171,7 +171,7 @@ public partial class MongoDbMessageStore : IMessageStoreWithAgentSupport
             runtime.Options.Transports.NodeControlEndpoint = transport.ControlEndpoint;
         }
 
-        WarnOnBalancedMode(runtime);
+        warnOnBalancedMode(runtime);
     }
 
     public DatabaseDescriptor Describe() => new(this) { Engine = "mongodb", DatabaseName = _databaseName };
@@ -182,13 +182,13 @@ public partial class MongoDbMessageStore : IMessageStoreWithAgentSupport
 
     public IAgent BuildAgent(IWolverineRuntime runtime)
     {
-        WarnOnBalancedMode(runtime);
+        warnOnBalancedMode(runtime);
         return new MongoDbDurabilityAgent(runtime, this);
     }
 
     private bool _warnedOnBalanced;
 
-    private void WarnOnBalancedMode(IWolverineRuntime runtime)
+    private void warnOnBalancedMode(IWolverineRuntime runtime)
     {
         if (runtime.Options.Durability.Mode != DurabilityMode.Balanced || _warnedOnBalanced) return;
         _warnedOnBalanced = true;

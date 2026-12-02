@@ -22,7 +22,7 @@ public partial class MongoDbMessageStore : IDeadLetters
     /// a current document's <c>envelopeId</c> is present and non-empty.
     /// </para>
     /// </summary>
-    private static FilterDefinition<DeadLetterMessage> ForEnvelopeIds(IEnumerable<Guid> ids)
+    private static FilterDefinition<DeadLetterMessage> forEnvelopeIds(IEnumerable<Guid> ids)
     {
         var b = Builders<DeadLetterMessage>.Filter;
         var list = ids as IReadOnlyCollection<Guid> ?? ids.ToList();
@@ -45,7 +45,7 @@ public partial class MongoDbMessageStore : IDeadLetters
     /// One bound of the time range, on the timestamp <c>RangeOn</c> names. A letter without a <c>failedAt</c>
     /// element (stored before it existed) falls back to <c>sentAt</c> for <see cref="DeadLetterTimeField.FailedAt"/>.
     /// </summary>
-    private static FilterDefinition<DeadLetterMessage> RangeBound(DeadLetterTimeField on, DateTimeOffset bound, bool lower)
+    private static FilterDefinition<DeadLetterMessage> rangeBound(DeadLetterTimeField on, DateTimeOffset bound, bool lower)
     {
         var b = Builders<DeadLetterMessage>.Filter;
         FilterDefinition<DeadLetterMessage> Compare(System.Linq.Expressions.Expression<Func<DeadLetterMessage, DateTimeOffset?>> field)
@@ -56,16 +56,16 @@ public partial class MongoDbMessageStore : IDeadLetters
             : Compare(x => x.SentAt);
     }
 
-    private FilterDefinition<DeadLetterMessage> DlqFilter(DeadLetterEnvelopeQuery query)
+    private FilterDefinition<DeadLetterMessage> deadLetterFilter(DeadLetterEnvelopeQuery query)
     {
         var b = Builders<DeadLetterMessage>.Filter;
         var filter = b.Empty;
         // MessageIds takes precedence over every other option (DeadLetterEnvelopeQuery.cs:158-161),
         // and matches all documents for those envelope ids — so DiscardAsync deletes all of them
         // and ReplayAsync flags all of them, matching MessageDatabase.DeadLetterAdminService.
-        if (query.MessageIds is { Length: > 0 }) return ForEnvelopeIds(query.MessageIds);
-        if (query.Range?.From.HasValue == true) filter &= RangeBound(query.RangeOn, query.Range.From!.Value, true);
-        if (query.Range?.To.HasValue == true) filter &= RangeBound(query.RangeOn, query.Range.To!.Value, false);
+        if (query.MessageIds is { Length: > 0 }) return forEnvelopeIds(query.MessageIds);
+        if (query.Range?.From.HasValue == true) filter &= rangeBound(query.RangeOn, query.Range.From!.Value, true);
+        if (query.Range?.To.HasValue == true) filter &= rangeBound(query.RangeOn, query.Range.To!.Value, false);
         if (query.ExceptionType.IsNotEmpty()) filter &= b.Eq(x => x.ExceptionType, query.ExceptionType);
         if (query.ExceptionMessage.IsNotEmpty())
             filter &= b.Regex(x => x.ExceptionMessage, new BsonRegularExpression("^" + Regex.Escape(query.ExceptionMessage!)));
@@ -86,7 +86,7 @@ public partial class MongoDbMessageStore : IDeadLetters
     /// </summary>
     public async Task<DeadLetterEnvelope?> DeadLetterEnvelopeByIdAsync(Guid id, string? tenantId = null)
     {
-        var doc = await DeadLetterDocs.Find(ForEnvelopeIds([id]))
+        var doc = await DeadLetterDocs.Find(forEnvelopeIds([id]))
             .Sort(Builders<DeadLetterMessage>.Sort.Ascending(x => x.ReceivedAt))
             .FirstOrDefaultAsync();
         return doc?.ToEnvelope();
@@ -117,22 +117,22 @@ public partial class MongoDbMessageStore : IDeadLetters
     }
 
     // The _id tie-break keeps the order stable, so consecutive pages neither repeat nor skip a letter
-    private static readonly SortDefinition<DeadLetterMessage> DlqOrder =
+    private static readonly SortDefinition<DeadLetterMessage> DeadLetterOrder =
         Builders<DeadLetterMessage>.Sort.Ascending(x => x.SentAt).Ascending(x => x.Id);
 
-    private const int DlqIdBatchSize = 1000;
+    private const int DeadLetterIdBatchSize = 1000;
 
     public async Task<DeadLetterEnvelopeResults> QueryAsync(DeadLetterEnvelopeQuery query, CancellationToken token)
     {
         if (query.PageNumber <= 0) query.PageNumber = 1;
-        if (query.HasHeaderFilter()) return await QueryByHeadersAsync(query, token);
+        if (query.HasHeaderFilter()) return await queryByHeadersAsync(query, token);
 
-        var filter = DlqFilter(query);
+        var filter = deadLetterFilter(query);
         var total = (int)await DeadLetterDocs.CountDocumentsAsync(filter, cancellationToken: token);
 
-        // A page size of zero or less reads every match, as QueryByHeadersAsync and the scheduled-message query
+        // A page size of zero or less reads every match, as queryByHeadersAsync and the scheduled-message query
         // do. A negative Limit would instead mean a single batch of that many, and a negative Skip throws.
-        var find = DeadLetterDocs.Find(filter).Sort(DlqOrder);
+        var find = DeadLetterDocs.Find(filter).Sort(DeadLetterOrder);
         if (query.PageSize > 0)
         {
             find = find.Skip((query.PageNumber - 1) * query.PageSize).Limit(query.PageSize);
@@ -156,7 +156,7 @@ public partial class MongoDbMessageStore : IDeadLetters
     /// kept, and <c>TotalCount</c> counts the documents that match the headers. A body-less dead letter
     /// carries no headers, so it never matches a header filter.
     /// </summary>
-    private async Task<DeadLetterEnvelopeResults> QueryByHeadersAsync(DeadLetterEnvelopeQuery query,
+    private async Task<DeadLetterEnvelopeResults> queryByHeadersAsync(DeadLetterEnvelopeQuery query,
         CancellationToken token)
     {
         // A page size of zero or less reads every match, as on the unfiltered path
@@ -165,7 +165,7 @@ public partial class MongoDbMessageStore : IDeadLetters
         var page = new List<DeadLetterEnvelope>();
         var total = 0;
 
-        using var cursor = await DeadLetterDocs.Find(DlqFilter(query)).Sort(DlqOrder).ToCursorAsync(token);
+        using var cursor = await DeadLetterDocs.Find(deadLetterFilter(query)).Sort(DeadLetterOrder).ToCursorAsync(token);
         while (await cursor.MoveNextAsync(token))
         {
             foreach (var doc in cursor.Current)
@@ -191,11 +191,11 @@ public partial class MongoDbMessageStore : IDeadLetters
     {
         if (!query.HasHeaderFilter())
         {
-            await DeadLetterDocs.DeleteManyAsync(DlqFilter(query), cancellationToken: token);
+            await DeadLetterDocs.DeleteManyAsync(deadLetterFilter(query), cancellationToken: token);
             return;
         }
 
-        foreach (var batch in await HeaderMatchedDlqFiltersAsync(query, token))
+        foreach (var batch in await headerMatchedDeadLetterFiltersAsync(query, token))
         {
             await DeadLetterDocs.DeleteManyAsync(batch, cancellationToken: token);
         }
@@ -206,11 +206,11 @@ public partial class MongoDbMessageStore : IDeadLetters
         var update = Builders<DeadLetterMessage>.Update.Set(x => x.Replayable, true);
         if (!query.HasHeaderFilter())
         {
-            await DeadLetterDocs.UpdateManyAsync(DlqFilter(query), update, cancellationToken: token);
+            await DeadLetterDocs.UpdateManyAsync(deadLetterFilter(query), update, cancellationToken: token);
             return;
         }
 
-        foreach (var batch in await HeaderMatchedDlqFiltersAsync(query, token))
+        foreach (var batch in await headerMatchedDeadLetterFiltersAsync(query, token))
         {
             await DeadLetterDocs.UpdateManyAsync(batch, update, cancellationToken: token);
         }
@@ -223,10 +223,10 @@ public partial class MongoDbMessageStore : IDeadLetters
     /// matching after it was read (flagged for replay in the meantime, for example) is left alone.
     /// No match gives no filters, so nothing is discarded or replayed.
     /// </summary>
-    private async Task<List<FilterDefinition<DeadLetterMessage>>> HeaderMatchedDlqFiltersAsync(
+    private async Task<List<FilterDefinition<DeadLetterMessage>>> headerMatchedDeadLetterFiltersAsync(
         DeadLetterEnvelopeQuery query, CancellationToken token)
     {
-        var filter = DlqFilter(query);
+        var filter = deadLetterFilter(query);
         var ids = new List<Guid>();
 
         using var cursor = await DeadLetterDocs.Find(filter).ToCursorAsync(token);
@@ -238,7 +238,7 @@ public partial class MongoDbMessageStore : IDeadLetters
         }
 
         var b = Builders<DeadLetterMessage>.Filter;
-        return ids.Chunk(DlqIdBatchSize).Select(batch => b.And(b.In(x => x.Id, batch), filter)).ToList();
+        return ids.Chunk(DeadLetterIdBatchSize).Select(batch => b.And(b.In(x => x.Id, batch), filter)).ToList();
     }
 
     /// <summary>
@@ -253,7 +253,7 @@ public partial class MongoDbMessageStore : IDeadLetters
     /// </summary>
     public async Task EditAndReplayAsync(Guid envelopeId, byte[] newBody, CancellationToken token)
     {
-        var docs = await DeadLetterDocs.Find(ForEnvelopeIds([envelopeId])).ToListAsync(token);
+        var docs = await DeadLetterDocs.Find(forEnvelopeIds([envelopeId])).ToListAsync(token);
 
         foreach (var doc in docs)
         {

@@ -158,7 +158,7 @@ public partial class MongoDbMessageStore : IMessageInbox
     /// <see cref="RescheduleExistingEnvelopeForRetryAsync"/> — both move an incoming envelope back
     /// to <see cref="EnvelopeStatus.Scheduled"/>, released to <see cref="MongoConstants.AnyNode"/>,
     /// with the envelope's current execution time and attempt count. One definition so the two call
-    /// sites can't drift. It is applied only through <see cref="ReschedulableFilter"/>, so a handled
+    /// sites can't drift. It is applied only through <see cref="reschedulableFilter"/>, so a handled
     /// document is never moved.
     /// <list type="bullet">
     /// <item><description><c>keepUntil</c> is <b>unset</b>. The TTL index on that element
@@ -175,7 +175,7 @@ public partial class MongoDbMessageStore : IMessageInbox
     /// document keeps its identity; ownership is released to <see cref="MongoConstants.AnyNode"/> so
     /// the scheduled poller on any node can claim it.
     /// </summary>
-    private static UpdateDefinition<IncomingMessage> SchedulingUpdate(Envelope envelope)
+    private static UpdateDefinition<IncomingMessage> schedulingUpdate(Envelope envelope)
     {
         var update = Builders<IncomingMessage>.Update
             .Set(x => x.ExecutionTime, envelope.ScheduledTime?.ToUniversalTime())
@@ -201,13 +201,13 @@ public partial class MongoDbMessageStore : IMessageInbox
     /// rolls back with the handler's transaction), so a retry booked after it is discarded. Moving it
     /// back would run the message a second time.
     /// </summary>
-    private static FilterDefinition<IncomingMessage> ReschedulableFilter(string id)
+    private static FilterDefinition<IncomingMessage> reschedulableFilter(string id)
         => Builders<IncomingMessage>.Filter.And(
             Builders<IncomingMessage>.Filter.Eq(x => x.Id, id),
             Builders<IncomingMessage>.Filter.Ne(x => x.Status, EnvelopeStatus.Handled));
 
     public Task ScheduleExecutionAsync(Envelope envelope)
-        => Incoming.UpdateOneAsync(ReschedulableFilter(InboxIdentity(envelope)), SchedulingUpdate(envelope));
+        => Incoming.UpdateOneAsync(reschedulableFilter(InboxIdentity(envelope)), schedulingUpdate(envelope));
 
     /// <summary>
     /// Moves the document to Scheduled, or inserts it as Scheduled when the inbox has none. A
@@ -218,9 +218,9 @@ public partial class MongoDbMessageStore : IMessageInbox
     {
         envelope.Status = EnvelopeStatus.Scheduled;
         envelope.OwnerId = MongoConstants.AnyNode;
-        var filter = ReschedulableFilter(InboxIdentity(envelope));
+        var filter = reschedulableFilter(InboxIdentity(envelope));
 
-        var result = await Incoming.UpdateOneAsync(filter, SchedulingUpdate(envelope));
+        var result = await Incoming.UpdateOneAsync(filter, schedulingUpdate(envelope));
         if (result.MatchedCount > 0) return;
 
         try
@@ -229,7 +229,7 @@ public partial class MongoDbMessageStore : IMessageInbox
         }
         catch (DuplicateIncomingEnvelopeException)
         {
-            await Incoming.UpdateOneAsync(filter, SchedulingUpdate(envelope));
+            await Incoming.UpdateOneAsync(filter, schedulingUpdate(envelope));
         }
     }
 
@@ -252,28 +252,28 @@ public partial class MongoDbMessageStore : IMessageInbox
     /// </summary>
     public async Task MoveToDeadLetterStorageAsync(Envelope envelope, Exception? exception)
     {
-        var dlqId = DeadLetterKey(envelope);
+        var deadLetterId = DeadLetterKey(envelope);
 
         // Guard body serialization: a poison message whose envelope fails to serialize must
         // still leave the inbox. Build the DLQ doc with a safe/empty body in that case rather
         // than letting the move throw and strand the message in incoming forever.
-        DeadLetterMessage dlq;
+        DeadLetterMessage deadLetter;
         try
         {
-            dlq = new DeadLetterMessage(envelope, exception, dlqId);
+            deadLetter = new DeadLetterMessage(envelope, exception, deadLetterId);
         }
         catch (Exception serializeFailure)
         {
-            dlq = DeadLetterMessage.ForUnserializableEnvelope(envelope, exception, serializeFailure, dlqId);
+            deadLetter = DeadLetterMessage.ForUnserializableEnvelope(envelope, exception, serializeFailure, deadLetterId);
         }
 
-        dlq.FailedAt = DateTimeOffset.UtcNow;
+        deadLetter.FailedAt = DateTimeOffset.UtcNow;
 
         // Wolverine semantics: dead letters are retained forever unless the application
         // explicitly opts into expiration. The TTL index skips documents without the field.
         if (_options.Durability.DeadLetterQueueExpirationEnabled)
         {
-            dlq.ExpirationTime = envelope.DeliverBy ??
+            deadLetter.ExpirationTime = envelope.DeliverBy ??
                                  DateTimeOffset.UtcNow.Add(_options.Durability.DeadLetterQueueExpiration);
         }
 
@@ -284,8 +284,8 @@ public partial class MongoDbMessageStore : IMessageInbox
         await InTransactionAsync(async (s, ct) =>
         {
             await DeadLetterDocs.ReplaceOneAsync(s,
-                Builders<DeadLetterMessage>.Filter.Eq(x => x.Id, dlq.Id),
-                dlq, new ReplaceOptions { IsUpsert = true }, ct);
+                Builders<DeadLetterMessage>.Filter.Eq(x => x.Id, deadLetter.Id),
+                deadLetter, new ReplaceOptions { IsUpsert = true }, ct);
 
             await Incoming.DeleteOneAsync(s, Builders<IncomingMessage>.Filter.Eq(x => x.Id, id),
                 cancellationToken: ct);

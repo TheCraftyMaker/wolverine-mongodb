@@ -201,10 +201,10 @@ Promote to GitHub issues before the first public release.
 
 - **Index migration — decision (T4.6, 2026-07-05; re-affirmed post-1.0 2026-07-10: document/defer).**
   The hardening pass replaced single-field `executionTime` and outgoing `ownerId` indexes with
-  compound alternatives (`EnsureIndexesAsync` in `MongoDbMessageStore.Admin.cs`), and the outgoing `destination` and
+  compound alternatives (`ensureIndexesAsync` in `MongoDbMessageStore.Admin.cs`), and the outgoing `destination` and
   `deliverBy` single-field indexes are no longer created, because no query uses them (#330).
   Deployments created earlier keep these indexes in place — MongoDB does not drop superseded indexes
-  automatically, and `EnsureIndexesAsync` only creates, never drops. **Decision: harmless,
+  automatically, and `ensureIndexesAsync` only creates, never drops. **Decision: harmless,
   deferred.** The old indexes remain valid and impose no correctness issue; the unused outgoing ones
   only add a write to every outbox insert and delete. The remedy is a manual drop, for example
   `db.wolverine_outgoing_envelopes.dropIndex("destination_1")` and `dropIndex("deliverBy_1")`.
@@ -214,7 +214,7 @@ Promote to GitHub issues before the first public release.
   the package shipped [1.0.0] on 2026-07-06 with no migration step added, so this is now a
   standing post-1.0 decision, not a lapsed pre-1.0 TODO. **If revisited:** add an explicit
   `Admin.MigrateAsync()` step that drops the specific superseded index names before
-  `EnsureIndexesAsync` runs — no migration step exists today.
+  `ensureIndexesAsync` runs — no migration step exists today.
 
 - **Bounded NuGet dependency ranges — reversed by review decision (2026-07-26).** The post-1.0.0
   hardening pass (F14) had changed `Directory.Packages.props` to bracketed major-version ranges
@@ -232,11 +232,11 @@ Promote to GitHub issues before the first public release.
   `Directory.Packages.props`.
 
 - **Legacy dead-letter compatibility branch — remove in a future major (2026-09-08).**
-  `ForEnvelopeIds` (`MongoDbMessageStore.DeadLetters.cs`) carries an `$or` branch matching
+  `forEnvelopeIds` (`MongoDbMessageStore.DeadLetters.cs`) carries an `$or` branch matching
   documents written before the dead-letter identity split: `_id` in the requested ids **and**
   `envelopeId` missing or `Guid.Empty`. `DeadLetterMessage.ResolvedEnvelopeId` has the matching
-  fallback. `EnsureIndexesAsync`'s backfill drains the legacy shape, but it only runs from
-  `MigrateAsync` (`RebuildAsync` also reaches `EnsureIndexesAsync`, but only after `ClearAllAsync`
+  fallback. `ensureIndexesAsync`'s backfill drains the legacy shape, but it only runs from
+  `MigrateAsync` (`RebuildAsync` also reaches `ensureIndexesAsync`, but only after `ClearAllAsync`
   has deleted every dead letter, so it migrates nothing), and the branch must stay while
   `AutoCreate.None` deployments can still hold un-migrated documents. **If revisited:** drop the
   branch, the `ResolvedEnvelopeId` fallback and the backfill together at the next major, along with
@@ -352,14 +352,14 @@ Each entry is a WolverineFx 6.65 capability this provider does not implement, wi
     `SagaDescriptorBuilder.Build(_runtime.Options.HandlerGraph, sagaType, "MongoDb")`. Until then, the
     reflection is pinned to and validated against the `external/wolverine` submodule (WolverineFx 6.x).
 
-- **Saga-specific indexes — decision (T4.6, 2026-07-05: document/defer).** `EnsureIndexesAsync`
+- **Saga-specific indexes — decision (T4.6, 2026-07-05: document/defer).** `ensureIndexesAsync`
   (`MongoDbMessageStore.Admin.cs`) creates indexes on the system collections only (incoming,
   outgoing, dead-letter, node-records); saga collections (`wolverine_saga_*`) get only the
   implicit MongoDB `_id` unique index from the driver. **Decision: sufficient today, deferred.**
   The current saga access pattern is exclusively load/insert/update/delete by `_id` (via
   `MongoSagaOperations` in `SagaFrames.cs`), which the implicit index already serves. Secondary
   indexes (filtering sagas by status fields, range scans) are only worth the write-amplification
-  cost once a concrete query pattern demands one. **Extension point:** `EnsureIndexesAsync` /
+  cost once a concrete query pattern demands one. **Extension point:** `ensureIndexesAsync` /
   `RebuildAsync` (`MongoDbMessageStore.Admin.cs`) is where per-collection saga indexes belong when
   that need arises — no code change now.
 

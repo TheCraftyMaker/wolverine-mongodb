@@ -18,7 +18,7 @@ public class DeadLetterMessage
     /// </param>
     public DeadLetterMessage(Envelope envelope, Exception? exception, Guid id)
     {
-        CopyEnvelopeMetadata(envelope, id);
+        copyEnvelopeMetadata(envelope, id);
         ExceptionType = exception?.GetType().FullNameInCode();
         ExceptionMessage = exception?.Message;
         Body = EnvelopeSerializer.Serialize(envelope);
@@ -39,11 +39,11 @@ public class DeadLetterMessage
             ExceptionMessage = exception?.Message ?? $"Envelope body could not be serialized: {serializeFailure.Message}",
             Body = []
         };
-        document.CopyEnvelopeMetadata(envelope, id);
+        document.copyEnvelopeMetadata(envelope, id);
         return document;
     }
 
-    private void CopyEnvelopeMetadata(Envelope envelope, Guid id)
+    private void copyEnvelopeMetadata(Envelope envelope, Guid id)
     {
         Id = id;
         EnvelopeId = envelope.Id;

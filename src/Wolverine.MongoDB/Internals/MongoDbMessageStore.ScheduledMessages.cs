@@ -6,7 +6,7 @@ namespace Wolverine.MongoDB.Internals;
 
 public partial class MongoDbMessageStore : IScheduledMessages
 {
-    private FilterDefinition<IncomingMessage> ScheduledFilter(ScheduledMessageQuery query)
+    private FilterDefinition<IncomingMessage> scheduledFilter(ScheduledMessageQuery query)
     {
         var b = Builders<IncomingMessage>.Filter;
         var filter = b.Eq(x => x.Status, EnvelopeStatus.Scheduled);
@@ -31,7 +31,7 @@ public partial class MongoDbMessageStore : IScheduledMessages
             return await ScheduledMessageSagaFilter.QueryAsync(this, query, token);
         }
 
-        var filter = ScheduledFilter(query);
+        var filter = scheduledFilter(query);
         var total = (int)await Incoming.CountDocumentsAsync(filter, cancellationToken: token);
 
         if (query.PageNumber <= 0) query.PageNumber = 1;
@@ -77,7 +77,7 @@ public partial class MongoDbMessageStore : IScheduledMessages
             query = bySagaIds;
         }
 
-        await Incoming.DeleteManyAsync(ScheduledFilter(query), token);
+        await Incoming.DeleteManyAsync(scheduledFilter(query), token);
     }
 
     Task IScheduledMessages.RescheduleAsync(Guid envelopeId, DateTimeOffset newExecutionTime, CancellationToken token)

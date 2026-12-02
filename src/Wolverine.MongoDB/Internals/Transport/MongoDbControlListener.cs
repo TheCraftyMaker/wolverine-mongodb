@@ -9,7 +9,7 @@ namespace Wolverine.MongoDB.Internals.Transport;
 
 internal class MongoDbControlListener : IListener
 {
-    private static readonly TimeSpan StopTimeout = 5.Seconds();
+    private static TimeSpan StopTimeout => MongoDbDurabilityAgent.StopTimeout;
 
     private readonly CancellationTokenSource _cancellation;
     private readonly IReceiver _receiver;

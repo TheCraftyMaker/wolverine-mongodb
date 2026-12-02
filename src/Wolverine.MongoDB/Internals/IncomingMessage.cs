@@ -25,7 +25,7 @@ public class IncomingMessage
     [BsonId] public string Id { get; set; } = string.Empty;
     [BsonElement("envelopeId")] [BsonGuidRepresentation(GuidRepresentation.Standard)] public Guid EnvelopeId { get; set; }
     [BsonElement("status")] [BsonRepresentation(BsonType.String)] public EnvelopeStatus Status { get; set; } = EnvelopeStatus.Incoming;
-    [BsonElement("ownerId")] public int OwnerId { get; set; }
+    [BsonElement(MongoConstants.OwnerIdElement)] public int OwnerId { get; set; }
     [BsonElement("executionTime")] [BsonRepresentation(BsonType.DateTime)] public DateTimeOffset? ExecutionTime { get; set; }
     [BsonElement("attempts")] public int Attempts { get; set; }
     [BsonElement("body")] public byte[] Body { get; set; } = [];

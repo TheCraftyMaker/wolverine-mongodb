@@ -28,7 +28,7 @@ namespace Wolverine.MongoDB.Tests;
 /// <c>[BsonId]</c>). Before this fix the two could name different members, so writes landed under one
 /// key and reads probed another — a silent null on every load, or no mapped id member at all.
 /// <c>MongoIdentityMapping.EnsureIdMember</c>, called from every entity frame constructor and from the
-/// runtime collection accessor, makes them agree by construction; <c>IdOf</c> is left exactly as it
+/// runtime collection accessor, makes them agree by construction; <c>idOf</c> is left exactly as it
 /// was because once the class map is aligned it <i>is</i> the Wolverine-resolved member.</para>
 ///
 /// <para><b>LD4.</b> A non-saga handler returning <c>Delete&lt;TSaga&gt;</c> or
@@ -121,7 +121,7 @@ public class entity_identity_conventions
 
     /// <summary>
     /// The plain broken shape: nothing on <see cref="Crate"/> is named <c>Id</c>, so the driver maps
-    /// no id member at all. Pre-fix, <c>Insert&lt;Crate&gt;</c> could not even name a key (<c>IdOf</c>
+    /// no id member at all. Pre-fix, <c>Insert&lt;Crate&gt;</c> could not even name a key (<c>idOf</c>
     /// throws "has no mapped _id member"), and a document written any other way carried a
     /// server-assigned <c>ObjectId</c> that the <c>[Entity]</c> load's <c>Eq("_id", crateId)</c> filter
     /// could never match. The full lifecycle — load → upsert → delete — must key one member.
@@ -193,7 +193,7 @@ public class entity_identity_conventions
     /// <see cref="Receipt"/> inherits <c>Id</c> from <see cref="ArchiveBase"/>. The driver already maps
     /// it (its own map inherits the base's id member), so the alignment helper does nothing and the
     /// BSON registry is left untouched — the byte-identical path every working consumer takes. This
-    /// fact exists to prove the load filter and <c>IdOf</c>'s <c>LookupClassMap</c> agree on an
+    /// fact exists to prove the load filter and <c>idOf</c>'s <c>LookupClassMap</c> agree on an
     /// <i>inherited</i> member, which a single unfrozen <c>AutoMap</c> of the subclass would not report.
     /// </summary>
     [Fact]

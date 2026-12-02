@@ -10,12 +10,12 @@ public partial class MongoDbMessageStore : IMessageStoreAdmin
     public async Task RebuildAsync()
     {
         await ClearAllAsync();
-        await EnsureIndexesAsync();
+        await ensureIndexesAsync();
     }
 
-    public Task MigrateAsync() => EnsureIndexesAsync();
+    public Task MigrateAsync() => ensureIndexesAsync();
 
-    private async Task EnsureIndexesAsync()
+    private async Task ensureIndexesAsync()
     {
         await Incoming.Indexes.CreateManyAsync(new[]
         {
@@ -64,7 +64,7 @@ public partial class MongoDbMessageStore : IMessageStoreAdmin
                 new CreateIndexOptions { ExpireAfter = TimeSpan.Zero })
         });
 
-        await BackfillDeadLetterEnvelopeIdsAsync();
+        await backfillDeadLetterEnvelopeIdsAsync();
 
         // Opt-in feature: provision the deduplication TTL index only when the host asked for it.
         if (Deduplication is MongoDbDeduplicationStore deduplication)
@@ -101,7 +101,7 @@ public partial class MongoDbMessageStore : IMessageStoreAdmin
     /// Copies <c>_id</c> into <c>envelopeId</c> for dead-letter documents written before the
     /// identity split, whose <c>_id</c> WAS the envelope Guid.
     /// <para>
-    /// Correctness does not depend on this — <c>ForEnvelopeIds</c> keeps un-backfilled documents
+    /// Correctness does not depend on this — <c>forEnvelopeIds</c> keeps un-backfilled documents
     /// addressable — but it moves them onto the <c>envelopeId</c> index and drains the legacy
     /// shape so the compatibility branch can eventually be dropped. Idempotent: once a document
     /// carries a real <c>envelopeId</c> the filter no longer matches it. The aggregation-pipeline
@@ -115,7 +115,7 @@ public partial class MongoDbMessageStore : IMessageStoreAdmin
     /// backfill. Never recommend it as an upgrade step.
     /// </para>
     /// </summary>
-    private Task BackfillDeadLetterEnvelopeIdsAsync()
+    private Task backfillDeadLetterEnvelopeIdsAsync()
     {
         var copyIdAcross = new PipelineUpdateDefinition<DeadLetterMessage>(
             PipelineDefinition<DeadLetterMessage, DeadLetterMessage>.Create(

@@ -203,7 +203,7 @@ internal static class MongoCollectionNaming
     /// MongoDB limits the namespace <c>&lt;database&gt;.&lt;collection&gt;</c> to 255 bytes of UTF-8, and
     /// the database name is only known once the mappings are applied.
     /// </summary>
-    private static void ValidateNamespaceLength(Type type, string databaseName, string collectionName)
+    private static void validateNamespaceLength(Type type, string databaseName, string collectionName)
     {
         var bytes = Encoding.UTF8.GetByteCount(databaseName) + 1 + Encoding.UTF8.GetByteCount(collectionName);
         if (bytes <= MaxNamespaceBytes) return;
@@ -256,7 +256,7 @@ internal static class MongoCollectionNaming
                 var mapping = pair.Value;
 
                 ValidateMappedName(type, mapping.CollectionName, mapping.IsSaga);
-                ValidateNamespaceLength(type, databaseName, mapping.CollectionName);
+                validateNamespaceLength(type, databaseName, mapping.CollectionName);
 
                 if (namesInSet.TryGetValue(mapping.CollectionName, out var sibling))
                 {

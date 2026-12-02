@@ -38,12 +38,12 @@ public class MongoDbDurabilityAgent : IAgent
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        StartTimers();
+        startTimers();
         Status = AgentStatus.Running;
         return Task.CompletedTask;
     }
 
-    private void StartTimers()
+    private void startTimers()
     {
         var recoveryStart = _settings.ScheduledJobFirstExecution.Add(Random.Shared.Next(0, 1000).Milliseconds());
 
@@ -227,7 +227,7 @@ public class MongoDbDurabilityAgent : IAgent
         }
     }
 
-    private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(5);
+    internal static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(5);
 
     private int _stopping;
 

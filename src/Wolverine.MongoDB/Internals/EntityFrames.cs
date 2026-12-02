@@ -32,7 +32,7 @@ public static class MongoEntityOperations
     /// so the class-map alignment invariant holds <i>by construction</i>: you cannot get a handle for
     /// an entity type without its Wolverine-resolved identity member having been mapped to <c>_id</c>
     /// first, and any operation added later inherits the guarantee. This is also what makes
-    /// <see cref="IdOf{T}"/> (the write side) and the frames' <c>Eq("_id", …)</c> filters (the read
+    /// <see cref="idOf{T}"/> (the write side) and the frames' <c>Eq("_id", …)</c> filters (the read
     /// side) agree without either of them changing.
     ///
     /// <para>This runtime leg is <b>required</b>, not belt-and-braces. The frame constructors also
@@ -66,7 +66,7 @@ public static class MongoEntityOperations
     {
         var collection = entityCollection<T>(database);
         return collection
-            .Find(session, Builders<T>.Filter.Eq("_id", id))
+            .Find(session, Builders<T>.Filter.Eq(MongoConstants.IdElement, id))
             .FirstOrDefaultAsync(cancellationToken);
     }
 
@@ -85,7 +85,7 @@ public static class MongoEntityOperations
     {
         var collection = entityCollection<T>(database);
         return collection
-            .Find(Builders<T>.Filter.Eq("_id", id))
+            .Find(Builders<T>.Filter.Eq(MongoConstants.IdElement, id))
             .FirstOrDefaultAsync(cancellationToken);
     }
 
@@ -104,7 +104,7 @@ public static class MongoEntityOperations
         var collection = entityCollection<T>(database);
         return collection.ReplaceOneAsync(
             session,
-            Builders<T>.Filter.Eq("_id", IdOf(entity)),
+            Builders<T>.Filter.Eq(MongoConstants.IdElement, idOf(entity)),
             entity,
             new ReplaceOptions { IsUpsert = true },
             cancellationToken);
@@ -112,7 +112,7 @@ public static class MongoEntityOperations
 
     /// <summary>
     /// Delete an entity document by its <c>_id</c> within the session/transaction. The <c>_id</c> value
-    /// is extracted from the entity via the BSON class map (<see cref="IdOf{T}"/>), not the saga path's
+    /// is extracted from the entity via the BSON class map (<see cref="idOf{T}"/>), not the saga path's
     /// separate id variable — the <c>Delete&lt;T&gt;</c> return value <i>is</i> the entity.
     /// </summary>
     public static Task DeleteAsync<T>(
@@ -122,7 +122,7 @@ public static class MongoEntityOperations
         var collection = entityCollection<T>(database);
         return collection.DeleteOneAsync(
             session,
-            Builders<T>.Filter.Eq("_id", IdOf(entity)),
+            Builders<T>.Filter.Eq(MongoConstants.IdElement, idOf(entity)),
             cancellationToken: cancellationToken);
     }
 
@@ -225,7 +225,7 @@ public static class MongoEntityOperations
     /// side therefore agree by construction. A missing id member is a backstop, because alignment fails
     /// loudly first; an id member that holds <c>null</c> is a real caller error and is reported by name.</para>
     /// </summary>
-    private static object IdOf<T>(T entity)
+    private static object idOf<T>(T entity)
     {
         var idMemberMap = BsonClassMap.LookupClassMap(typeof(T)).IdMemberMap
             ?? throw new InvalidOperationException(

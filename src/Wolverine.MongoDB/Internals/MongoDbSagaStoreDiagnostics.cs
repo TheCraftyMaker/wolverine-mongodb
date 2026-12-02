@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Text.Json;
 using JasperFx;
+using Microsoft.Extensions.Logging;
 using JasperFx.Core.Reflection;
 using JasperFx.Descriptors;
 using MongoDB.Bson.Serialization;
@@ -53,9 +54,9 @@ internal sealed class MongoDbSagaStoreDiagnostics : ISagaStoreDiagnostics
 
     // Reflective bridges over Wolverine core internals — see class remarks / TODO(upstream). Resolved
     // once, null on miss (never throwing) so type initialisation and host startup stay safe.
-    private static readonly PropertyInfo? _handlerGraphAccessor = ResolveHandlerGraphAccessor();
-    private static readonly PropertyInfo? _containerAccessor = ResolveContainerAccessor();
-    private static readonly MethodInfo? _buildDescriptor = ResolveBuildDescriptor();
+    private static readonly PropertyInfo? _handlerGraphAccessor = resolveHandlerGraphAccessor();
+    private static readonly PropertyInfo? _containerAccessor = resolveContainerAccessor();
+    private static readonly MethodInfo? _buildDescriptor = resolveBuildDescriptor();
 
     public MongoDbSagaStoreDiagnostics(IWolverineRuntime runtime, IMongoClient client, string databaseName)
     {
@@ -103,7 +104,7 @@ internal sealed class MongoDbSagaStoreDiagnostics : ISagaStoreDiagnostics
             .MakeGenericMethod(sagaType, coerced.GetType());
 
         var task = (Task<SagaInstanceState?>)helper.Invoke(this, [coerced, ct])!;
-        return await task.ConfigureAwait(false);
+        return await task;
     }
 
     private async Task<SagaInstanceState?> readSagaAsync<TSaga, TId>(TId identity, CancellationToken ct)
@@ -113,9 +114,8 @@ internal sealed class MongoDbSagaStoreDiagnostics : ISagaStoreDiagnostics
             .GetCollection<TSaga>(MongoCollectionNaming.ResolveSaga(_databaseName, typeof(TSaga)));
 
         var saga = await collection
-            .Find(Builders<TSaga>.Filter.Eq("_id", identity))
-            .FirstOrDefaultAsync(ct)
-            .ConfigureAwait(false);
+            .Find(Builders<TSaga>.Filter.Eq(MongoConstants.IdElement, identity))
+            .FirstOrDefaultAsync(ct);
 
         if (saga is null) return null;
         return buildInstance(typeof(TSaga), identity!, saga);
@@ -163,7 +163,7 @@ internal sealed class MongoDbSagaStoreDiagnostics : ISagaStoreDiagnostics
             .MakeGenericMethod(sagaType);
 
         var task = (Task<IReadOnlyList<SagaInstanceState>>)helper.Invoke(this, [clamped, ct])!;
-        return await task.ConfigureAwait(false);
+        return await task;
     }
 
     private async Task<IReadOnlyList<SagaInstanceState>> querySagasAsync<TSaga>(int count, CancellationToken ct)
@@ -176,14 +176,13 @@ internal sealed class MongoDbSagaStoreDiagnostics : ISagaStoreDiagnostics
         var sagas = await collection
             .Find(FilterDefinition<TSaga>.Empty)
             .Limit(count)
-            .ToListAsync(ct)
-            .ConfigureAwait(false);
+            .ToListAsync(ct);
 
         var list = new List<SagaInstanceState>(sagas.Count);
         foreach (var saga in sagas)
         {
             // Identity extraction via the driver class map — the same idiomatic mechanism
-            // MongoEntityOperations.IdOf uses for entity frames (honours the default Id convention,
+            // MongoEntityOperations.idOf uses for entity frames (honours the default Id convention,
             // works for every native id type with no per-type code).
             var id = BsonClassMap.LookupClassMap(sagaType).IdMemberMap?.Getter(saga) ?? string.Empty;
             list.Add(buildInstance(sagaType, id, saga));
@@ -260,8 +259,13 @@ internal sealed class MongoDbSagaStoreDiagnostics : ISagaStoreDiagnostics
                 {
                     owned = rules.GetPersistenceProviders(chain, container!) is MongoDbPersistenceFrameProvider;
                 }
-                catch
+                catch (Exception e)
                 {
+                    // One chain the provider rules cannot answer for must not hide the other sagas, but the
+                    // omission must be visible.
+                    _runtime.LoggerFactory.CreateLogger<MongoDbSagaStoreDiagnostics>().LogWarning(e,
+                        "Could not determine the persistence provider of saga {SagaType}; leaving it out of the "
+                        + "MongoDB saga diagnostics", chain.SagaType.FullName);
                     owned = false;
                 }
 
@@ -296,13 +300,13 @@ internal sealed class MongoDbSagaStoreDiagnostics : ISagaStoreDiagnostics
 
     [UnconditionalSuppressMessage("Trimming", "IL2075",
         Justification = "GetProperty on the well-known public WolverineOptions type; the internal HandlerGraph accessor is present by construction. See AOT guide.")]
-    private static PropertyInfo? ResolveHandlerGraphAccessor()
+    private static PropertyInfo? resolveHandlerGraphAccessor()
         => typeof(WolverineOptions).GetProperty("HandlerGraph",
             BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 
     [UnconditionalSuppressMessage("Trimming", "IL2075",
         Justification = "GetProperty on the well-known public HandlerGraph type; the internal Container accessor is present by construction. See AOT guide.")]
-    private static PropertyInfo? ResolveContainerAccessor()
+    private static PropertyInfo? resolveContainerAccessor()
         => typeof(HandlerGraph).GetProperty("Container",
             BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 
@@ -313,7 +317,7 @@ internal sealed class MongoDbSagaStoreDiagnostics : ISagaStoreDiagnostics
         Justification = "Assembly.GetType over a constant, in-assembly core type name present in the referenced WolverineFx assembly by construction. See AOT guide.")]
     [UnconditionalSuppressMessage("Trimming", "IL2075",
         Justification = "GetMethod on the resolved internal SagaDescriptorBuilder type; the method is present by construction. See AOT guide.")]
-    private static MethodInfo? ResolveBuildDescriptor()
+    private static MethodInfo? resolveBuildDescriptor()
         => typeof(SagaChain).Assembly
             .GetType("Wolverine.Persistence.Sagas.SagaDescriptorBuilder")
             ?.GetMethod("Build", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);

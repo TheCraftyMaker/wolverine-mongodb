@@ -410,8 +410,8 @@ public partial class MongoDbMessageStore
         CancellationToken token)
     {
         var collection = _database.GetCollection<BsonDocument>(collectionName);
-        var ownedByDead = Builders<BsonDocument>.Filter.In("ownerId", deadOwners);
-        var release = Builders<BsonDocument>.Update.Set("ownerId", MongoConstants.AnyNode);
+        var ownedByDead = Builders<BsonDocument>.Filter.In(MongoConstants.OwnerIdElement, deadOwners);
+        var release = Builders<BsonDocument>.Update.Set(MongoConstants.OwnerIdElement, MongoConstants.AnyNode);
         var batchSize = _options.Durability.OrphanedMessageReleaseBatchSize;
 
         if (batchSize <= 0)
@@ -426,14 +426,14 @@ public partial class MongoDbMessageStore
             if (token.IsCancellationRequested) break;
 
             var ids = await collection.Find(ownedByDead)
-                .Project(Builders<BsonDocument>.Projection.Include("_id"))
+                .Project(Builders<BsonDocument>.Projection.Include(MongoConstants.IdElement))
                 .Limit(batchSize)
                 .ToListAsync(token);
             if (ids.Count == 0) break;
 
             var result = await collection.UpdateManyAsync(
                 Builders<BsonDocument>.Filter.And(
-                    Builders<BsonDocument>.Filter.In("_id", ids.Select(x => x["_id"])),
+                    Builders<BsonDocument>.Filter.In(MongoConstants.IdElement, ids.Select(x => x[MongoConstants.IdElement])),
                     ownedByDead),
                 release, cancellationToken: token);
             total += (int)result.ModifiedCount;
