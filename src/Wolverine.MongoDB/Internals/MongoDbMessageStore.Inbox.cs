@@ -184,7 +184,7 @@ public partial class MongoDbMessageStore : IMessageInbox
     /// <summary>
     /// Deletes the document, whatever its status. The interface default marks it handled instead, and then
     /// <see cref="IsHandledAsync"/> reports a message that no handler completed. The filter is the inbox identity,
-    /// so in <see cref="MessageIdentity.IdAndDestination"/> mode the document of another destination stays.
+    /// so in <see cref="MessageIdentity.IdAndDestination"/> mode a document stored for another destination stays.
     /// </summary>
     public Task DeleteIncomingEnvelopeAsync(Envelope envelope)
         => Incoming.DeleteOneAsync(Builders<IncomingMessage>.Filter.Eq(x => x.Id, InboxIdentity(envelope)));

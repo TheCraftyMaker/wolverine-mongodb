@@ -7,7 +7,7 @@ namespace Wolverine.MongoDB.Tests;
 #pragma warning disable CS8981
 
 /// <summary>
-/// Unit facts, no MongoDB needed. <see cref="IMessageInbox.DeleteIncomingEnvelopeAsync"/> has a default body that
+/// These facts do not need MongoDB. <see cref="IMessageInbox.DeleteIncomingEnvelopeAsync"/> has a default body that
 /// marks the row handled instead of deleting it, so a store that does not implement the member compiles and
 /// silently keeps the row.
 /// </summary>

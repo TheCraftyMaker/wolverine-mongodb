@@ -56,15 +56,20 @@ public class delete_incoming_envelope
         (await readStatus(store, envelope)).ShouldBe(EnvelopeStatus.Incoming);
     }
 
-    [Fact]
-    public async Task a_handled_row_is_deleted_too()
+    [Theory]
+    [InlineData(EnvelopeStatus.Scheduled)]
+    [InlineData(EnvelopeStatus.Handled)]
+    public async Task a_row_is_deleted_whatever_its_status(EnvelopeStatus status)
     {
         await _fixture.ClearAll();
         var store = _fixture.BuildMessageStore();
 
         var envelope = incoming(DestinationOne);
+        envelope.Status = status;
+        envelope.ScheduledTime = DateTimeOffset.UtcNow.AddMinutes(5);
+        envelope.KeepUntil = DateTimeOffset.UtcNow.AddMinutes(5);
         await store.Inbox.StoreIncomingAsync(envelope);
-        await store.Inbox.MarkIncomingEnvelopeAsHandledAsync(envelope);
+        (await readStatus(store, envelope)).ShouldBe(status);
 
         await store.Inbox.DeleteIncomingEnvelopeAsync(envelope);
 
