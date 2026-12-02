@@ -13,8 +13,6 @@ using Wolverine.Util;
 
 namespace Wolverine.MongoDB.Tests;
 
-#pragma warning disable CS8981
-
 /// <summary>
 /// A push receiver with <see cref="PushReceiverOptions.DeduplicateWithInbox"/> claims the message in the inbox
 /// before it runs the handler. When the handler asks for a retry, the receiver releases the claim through

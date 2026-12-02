@@ -5,8 +5,6 @@ using Wolverine.MongoDB.Internals;
 
 namespace Wolverine.MongoDB.Tests;
 
-#pragma warning disable CS8981
-
 /// <summary>
 /// <c>DeleteIncomingEnvelopeAsync</c> removes the inbox document. A document left behind as Handled makes
 /// <c>IsHandledAsync</c> report a message that no handler completed.
@@ -36,7 +34,7 @@ public class delete_incoming_envelope
 
         (await store.Inbox.IsHandledAsync(envelope, TestContext.Current.CancellationToken)).ShouldBeFalse();
         (await store.Inbox.ExistsAsync(envelope, TestContext.Current.CancellationToken)).ShouldBeFalse();
-        (await readStatus(store, other)).ShouldBe(EnvelopeStatus.Incoming);
+        (await readStatusAsync(store, other)).ShouldBe(EnvelopeStatus.Incoming);
     }
 
     [Theory]
@@ -52,7 +50,7 @@ public class delete_incoming_envelope
         if (status == EnvelopeStatus.Scheduled) envelope.ScheduledTime = DateTimeOffset.UtcNow.AddMinutes(5);
         if (status == EnvelopeStatus.Handled) envelope.KeepUntil = DateTimeOffset.UtcNow.AddMinutes(5);
         await store.Inbox.StoreIncomingAsync(envelope);
-        (await readStatus(store, envelope)).ShouldBe(status);
+        (await readStatusAsync(store, envelope)).ShouldBe(status);
 
         await store.Inbox.DeleteIncomingEnvelopeAsync(envelope);
 
@@ -102,7 +100,7 @@ public class delete_incoming_envelope
         await store.Inbox.DeleteIncomingEnvelopeAsync(first);
 
         (await store.Inbox.ExistsAsync(first, TestContext.Current.CancellationToken)).ShouldBeFalse();
-        (await readStatus(store, second)).ShouldBe(EnvelopeStatus.Incoming);
+        (await readStatusAsync(store, second)).ShouldBe(EnvelopeStatus.Incoming);
     }
 
     private static Envelope incoming(Uri destination)
@@ -120,7 +118,7 @@ public class delete_incoming_envelope
         return new MongoDbMessageStore(_fixture.Client, AppFixture.DatabaseName, options);
     }
 
-    private static async Task<EnvelopeStatus> readStatus(MongoDbMessageStore store, Envelope envelope)
+    private static async Task<EnvelopeStatus> readStatusAsync(MongoDbMessageStore store, Envelope envelope)
     {
         var doc = await store.Incoming
             .Find(Builders<IncomingMessage>.Filter.Eq(x => x.Id, store.InboxIdentity(envelope)))
