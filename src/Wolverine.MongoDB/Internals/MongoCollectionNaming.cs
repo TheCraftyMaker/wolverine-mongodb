@@ -97,8 +97,12 @@ internal static class MongoCollectionNaming
 
     private const int MaxNamespaceBytes = 255;
 
-    private static readonly HashSet<string> _reservedNames = new(StringComparer.Ordinal)
-    {
+    /// <summary>
+    /// Every fixed system collection. <c>ClearAllAsync</c> empties each one and no entity may be mapped onto one,
+    /// so a new system collection is added here and nowhere else.
+    /// </summary>
+    internal static readonly string[] SystemCollections =
+    [
         MongoConstants.IncomingCollection,
         MongoConstants.OutgoingCollection,
         MongoConstants.DeadLetterCollection,
@@ -111,7 +115,9 @@ internal static class MongoCollectionNaming
         MongoConstants.DeduplicationCollection,
         MongoConstants.RecurringMessagesCollection,
         MongoConstants.ControlMessagesCollection
-    };
+    ];
+
+    private static readonly HashSet<string> _reservedNames = new(SystemCollections, StringComparer.Ordinal);
 
     /// <summary>
     /// Whether <paramref name="collectionName"/> is inside the per-saga-type collection prefix. The

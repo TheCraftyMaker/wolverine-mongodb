@@ -26,8 +26,19 @@ public partial class MongoDbMessageStore : IDeadLetters
     {
         var b = Builders<DeadLetterMessage>.Filter;
         var list = ids as IReadOnlyCollection<Guid> ?? ids.ToList();
-        var preSplit = b.Or(b.Exists(x => x.EnvelopeId, false), b.Eq(x => x.EnvelopeId, Guid.Empty));
-        return b.Or(b.In(x => x.EnvelopeId, list), b.And(b.In(x => x.Id, list), preSplit));
+        return b.Or(b.In(x => x.EnvelopeId, list), b.And(b.In(x => x.Id, list), PreSplitDeadLetters));
+    }
+
+    /// <summary>
+    /// Dead letters stored before the identity split: no <c>envelopeId</c> element, or an empty one.
+    /// </summary>
+    private static FilterDefinition<DeadLetterMessage> PreSplitDeadLetters
+    {
+        get
+        {
+            var b = Builders<DeadLetterMessage>.Filter;
+            return b.Or(b.Exists(x => x.EnvelopeId, false), b.Eq(x => x.EnvelopeId, Guid.Empty));
+        }
     }
 
     /// <summary>

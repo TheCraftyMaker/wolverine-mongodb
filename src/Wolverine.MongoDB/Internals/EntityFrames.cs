@@ -170,6 +170,11 @@ public static class MongoEntityOperations
         return database.GetCollection<T>(MongoCollectionNaming.ClaimSaga(database, typeof(T)));
     }
 
+    private static IFindFluent<T, T> findAll<T>(IMongoCollection<T> collection, IClientSessionHandle? session)
+        => session is null
+            ? collection.Find(Builders<T>.Filter.Empty)
+            : collection.Find(session, Builders<T>.Filter.Empty);
+
     /// <summary>
     /// <c>[All]</c>: every document of the type. Runs on <paramref name="session"/> when the handler has
     /// an open outbox transaction (so it sees that transaction's own writes), session-less otherwise.
@@ -180,10 +185,7 @@ public static class MongoEntityOperations
         where T : class
     {
         var collection = readCollection<T>(database);
-        var find = session is null
-            ? collection.Find(Builders<T>.Filter.Empty)
-            : collection.Find(session, Builders<T>.Filter.Empty);
-        return await find.ToListAsync(cancellationToken);
+        return await findAll(collection, session).ToListAsync(cancellationToken);
     }
 
     /// <summary>
@@ -195,10 +197,7 @@ public static class MongoEntityOperations
         where T : class
     {
         var collection = readCollection<T>(database);
-        var find = session is null
-            ? collection.Find(Builders<T>.Filter.Empty)
-            : collection.Find(session, Builders<T>.Filter.Empty);
-        return find.FirstOrDefaultAsync(cancellationToken)!;
+        return findAll(collection, session).FirstOrDefaultAsync(cancellationToken)!;
     }
 
     /// <summary>

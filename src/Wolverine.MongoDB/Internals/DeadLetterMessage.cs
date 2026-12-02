@@ -18,13 +18,7 @@ public class DeadLetterMessage
     /// </param>
     public DeadLetterMessage(Envelope envelope, Exception? exception, Guid id)
     {
-        Id = id;
-        EnvelopeId = envelope.Id;
-        MessageType = envelope.MessageType;
-        ReceivedAt = envelope.Destination?.ToString();
-        SentAt = envelope.SentAt;
-        ScheduledTime = envelope.ScheduledTime;
-        Source = envelope.Source;
+        CopyEnvelopeMetadata(envelope, id);
         ExceptionType = exception?.GetType().FullNameInCode();
         ExceptionMessage = exception?.Message;
         Body = EnvelopeSerializer.Serialize(envelope);
@@ -39,19 +33,25 @@ public class DeadLetterMessage
     public static DeadLetterMessage ForUnserializableEnvelope(Envelope envelope, Exception? exception,
         Exception serializeFailure, Guid id)
     {
-        return new DeadLetterMessage
+        var document = new DeadLetterMessage
         {
-            Id = id,
-            EnvelopeId = envelope.Id,
-            MessageType = envelope.MessageType,
-            ReceivedAt = envelope.Destination?.ToString(),
-            SentAt = envelope.SentAt,
-            ScheduledTime = envelope.ScheduledTime,
-            Source = envelope.Source,
             ExceptionType = (exception ?? serializeFailure).GetType().FullNameInCode(),
             ExceptionMessage = exception?.Message ?? $"Envelope body could not be serialized: {serializeFailure.Message}",
             Body = []
         };
+        document.CopyEnvelopeMetadata(envelope, id);
+        return document;
+    }
+
+    private void CopyEnvelopeMetadata(Envelope envelope, Guid id)
+    {
+        Id = id;
+        EnvelopeId = envelope.Id;
+        MessageType = envelope.MessageType;
+        ReceivedAt = envelope.Destination?.ToString();
+        SentAt = envelope.SentAt;
+        ScheduledTime = envelope.ScheduledTime;
+        Source = envelope.Source;
     }
 
     /// <summary>
@@ -108,17 +108,11 @@ public class DeadLetterMessage
 
         // A body-less dead letter (an envelope that failed to serialize) reconstructs a minimal
         // envelope so the dead-letter admin/query surface still works for poison messages. The
-        // destination is restored the same way IncomingMessage.Read() does: without it, an edited
-        // poison letter would re-enter the inbox under the wrong identity key.
+        // destination is restored too: without it, an edited poison letter would re-enter the
+        // inbox under the wrong identity key.
         var envelope = Body is { Length: > 0 }
             ? EnvelopeSerializer.Deserialize(Body)
-            : new Envelope
-            {
-                Id = envelopeId,
-                MessageType = MessageType,
-                Destination = ReceivedAt != null ? new Uri(ReceivedAt) : null,
-                Data = []
-            };
+            : IncomingMessage.BodylessEnvelope(envelopeId, MessageType, ReceivedAt);
 
         return new DeadLetterEnvelope(envelopeId, ScheduledTime, envelope, MessageType ?? "",
             ReceivedAt ?? "", Source ?? "", ExceptionType ?? "", ExceptionMessage ?? "",

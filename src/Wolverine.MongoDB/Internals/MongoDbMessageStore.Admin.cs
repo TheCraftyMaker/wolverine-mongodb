@@ -117,30 +117,19 @@ public partial class MongoDbMessageStore : IMessageStoreAdmin
     /// </summary>
     private Task BackfillDeadLetterEnvelopeIdsAsync()
     {
-        var b = Builders<DeadLetterMessage>.Filter;
-        var preSplit = b.Or(b.Exists(x => x.EnvelopeId, false), b.Eq(x => x.EnvelopeId, Guid.Empty));
-
         var copyIdAcross = new PipelineUpdateDefinition<DeadLetterMessage>(
             PipelineDefinition<DeadLetterMessage, DeadLetterMessage>.Create(
                 new BsonDocument("$set", new BsonDocument("envelopeId", "$_id"))));
 
-        return DeadLetterDocs.UpdateManyAsync(preSplit, copyIdAcross);
+        return DeadLetterDocs.UpdateManyAsync(PreSplitDeadLetters, copyIdAcross);
     }
 
     public async Task ClearAllAsync()
     {
-        await Incoming.DeleteManyAsync(FilterDefinition<IncomingMessage>.Empty);
-        await Outgoing.DeleteManyAsync(FilterDefinition<OutgoingMessage>.Empty);
-        await DeadLetterDocs.DeleteManyAsync(FilterDefinition<DeadLetterMessage>.Empty);
-        await _database.GetCollection<BsonDocument>(MongoConstants.NodeCollection).DeleteManyAsync(new BsonDocument());
-        await _database.GetCollection<BsonDocument>(MongoConstants.NodeAssignmentCollection).DeleteManyAsync(new BsonDocument());
-        await _database.GetCollection<BsonDocument>(MongoConstants.NodeRecordCollection).DeleteManyAsync(new BsonDocument());
-        await _database.GetCollection<BsonDocument>(MongoConstants.AgentRestrictionCollection).DeleteManyAsync(new BsonDocument());
-        await _database.GetCollection<BsonDocument>(MongoConstants.CounterCollection).DeleteManyAsync(new BsonDocument());
-        await _database.GetCollection<BsonDocument>(MongoConstants.LockCollection).DeleteManyAsync(new BsonDocument());
-        await _database.GetCollection<BsonDocument>(MongoConstants.DeduplicationCollection).DeleteManyAsync(new BsonDocument());
-        await _database.GetCollection<BsonDocument>(MongoConstants.RecurringMessagesCollection).DeleteManyAsync(new BsonDocument());
-        await _database.GetCollection<BsonDocument>(MongoConstants.ControlMessagesCollection).DeleteManyAsync(new BsonDocument());
+        foreach (var name in MongoCollectionNaming.SystemCollections)
+        {
+            await _database.GetCollection<BsonDocument>(name).DeleteManyAsync(FilterDefinition<BsonDocument>.Empty);
+        }
 
         // Drop every per-saga-type collection (wolverine_saga_*). The named system collections
         // above are fixed, but saga collections are created on demand per saga type, so they must
@@ -180,20 +169,18 @@ public partial class MongoDbMessageStore : IMessageStoreAdmin
     public async Task<IReadOnlyList<Envelope>> AllOutgoingAsync()
         => (await Outgoing.Find(FilterDefinition<OutgoingMessage>.Empty).ToListAsync()).Select(x => x.Read()).ToList();
 
-    public async Task ReleaseAllOwnershipAsync()
-    {
-        await Incoming.UpdateManyAsync(Builders<IncomingMessage>.Filter.Ne(x => x.OwnerId, MongoConstants.AnyNode),
-            Builders<IncomingMessage>.Update.Set(x => x.OwnerId, MongoConstants.AnyNode));
-        await Outgoing.UpdateManyAsync(Builders<OutgoingMessage>.Filter.Ne(x => x.OwnerId, MongoConstants.AnyNode),
-            Builders<OutgoingMessage>.Update.Set(x => x.OwnerId, MongoConstants.AnyNode));
-    }
+    public Task ReleaseAllOwnershipAsync()
+        => releaseOwnershipAsync(Builders<IncomingMessage>.Filter.Ne(x => x.OwnerId, MongoConstants.AnyNode),
+            Builders<OutgoingMessage>.Filter.Ne(x => x.OwnerId, MongoConstants.AnyNode));
 
-    public async Task ReleaseAllOwnershipAsync(int ownerId)
+    public Task ReleaseAllOwnershipAsync(int ownerId)
+        => releaseOwnershipAsync(Builders<IncomingMessage>.Filter.Eq(x => x.OwnerId, ownerId),
+            Builders<OutgoingMessage>.Filter.Eq(x => x.OwnerId, ownerId));
+
+    private async Task releaseOwnershipAsync(FilterDefinition<IncomingMessage> incoming, FilterDefinition<OutgoingMessage> outgoing)
     {
-        await Incoming.UpdateManyAsync(Builders<IncomingMessage>.Filter.Eq(x => x.OwnerId, ownerId),
-            Builders<IncomingMessage>.Update.Set(x => x.OwnerId, MongoConstants.AnyNode));
-        await Outgoing.UpdateManyAsync(Builders<OutgoingMessage>.Filter.Eq(x => x.OwnerId, ownerId),
-            Builders<OutgoingMessage>.Update.Set(x => x.OwnerId, MongoConstants.AnyNode));
+        await Incoming.UpdateManyAsync(incoming, Builders<IncomingMessage>.Update.Set(x => x.OwnerId, MongoConstants.AnyNode));
+        await Outgoing.UpdateManyAsync(outgoing, Builders<OutgoingMessage>.Update.Set(x => x.OwnerId, MongoConstants.AnyNode));
     }
 
     public async Task CheckConnectivityAsync(CancellationToken token)

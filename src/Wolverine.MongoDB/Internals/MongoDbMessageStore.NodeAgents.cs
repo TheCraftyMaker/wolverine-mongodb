@@ -119,15 +119,18 @@ public partial class MongoDbMessageStore : INodeAgentPersistence
 
         var models = agents.Select(uri => new ReplaceOneModel<AgentAssignmentDocument>(
             Builders<AgentAssignmentDocument>.Filter.Eq(x => x.Id, uri.ToString()),
-            new AgentAssignmentDocument { Id = uri.ToString(), NodeId = nodeId, AgentUri = uri.ToString() })
+            assignmentOf(nodeId, uri))
         { IsUpsert = true }).ToList();
         return AssignmentDocs.BulkWriteAsync(models, cancellationToken: cancellationToken);
     }
 
+    private static AgentAssignmentDocument assignmentOf(Guid nodeId, Uri agentUri)
+        => new() { Id = agentUri.ToString(), NodeId = nodeId, AgentUri = agentUri.ToString() };
+
     public Task AddAssignmentAsync(Guid nodeId, Uri agentUri, CancellationToken cancellationToken)
         => AssignmentDocs.ReplaceOneAsync(
             Builders<AgentAssignmentDocument>.Filter.Eq(x => x.Id, agentUri.ToString()),
-            new AgentAssignmentDocument { Id = agentUri.ToString(), NodeId = nodeId, AgentUri = agentUri.ToString() },
+            assignmentOf(nodeId, agentUri),
             new ReplaceOptions { IsUpsert = true }, cancellationToken);
 
     /// <summary>
@@ -143,7 +146,7 @@ public partial class MongoDbMessageStore : INodeAgentPersistence
         try
         {
             await AssignmentDocs.InsertOneAsync(
-                new AgentAssignmentDocument { Id = id, NodeId = nodeId, AgentUri = id },
+                assignmentOf(nodeId, agentUri),
                 cancellationToken: cancellationToken);
             return true;
         }

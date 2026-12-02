@@ -33,18 +33,23 @@ public class IncomingMessage
     [BsonElement("receivedAt")] public string? ReceivedAt { get; set; }
     [BsonElement("keepUntil")] [BsonRepresentation(BsonType.DateTime)] public DateTimeOffset? KeepUntil { get; set; }
 
+    /// <summary>
+    /// The minimal envelope for a document that stores no body: identity, message type and destination.
+    /// </summary>
+    internal static Envelope BodylessEnvelope(Guid id, string? messageType, string? receivedAt) => new()
+    {
+        Id = id,
+        MessageType = messageType,
+        Destination = receivedAt != null ? new Uri(receivedAt) : null,
+        Data = []
+    };
+
     public Envelope Read()
     {
         Envelope envelope;
         if (Body is null || Body.Length == 0)
         {
-            envelope = new Envelope
-            {
-                Id = EnvelopeId,
-                MessageType = MessageType,
-                Destination = ReceivedAt != null ? new Uri(ReceivedAt) : null,
-                Data = []
-            };
+            envelope = BodylessEnvelope(EnvelopeId, MessageType, ReceivedAt);
         }
         else
         {
