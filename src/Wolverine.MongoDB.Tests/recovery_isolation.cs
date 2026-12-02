@@ -19,7 +19,7 @@ namespace Wolverine.MongoDB.Tests;
 [Collection("mongodb")]
 public class recovery_isolation
 {
-    // Sorts before "local", so the distinct read of destinations returns it first.
+    // Sorts before "local", so the distinct read of destinations usually returns it first. The facts pass in either order.
     private static readonly Uri UnsendableDestination = new("aaa-unknown://queue/x");
     private static readonly Uri GoodDestination = new("local://recovery-isolation-out");
     private static readonly Uri PoisonListener = new("local://aaa-recovery-isolation-poison");
@@ -51,9 +51,11 @@ public class recovery_isolation
     [Fact]
     public async Task an_unsendable_outbox_row_does_not_stop_dead_letter_replay()
     {
-        var outcome = await runRecoveryAsync(Fault.UnsendableOutboxRow);
+        var expected = UnsendableDestination.ToString();
+        var outcome = await runRecoveryAsync(Fault.UnsendableOutboxRow, expected);
 
         outcome.DeadLetters.ShouldBe(0);
+        outcome.Errors.ShouldContain(x => x.Contains(expected));
     }
 
     [Fact]
@@ -111,10 +113,7 @@ public class recovery_isolation
         using var host = await startHostAsync(errors, ct);
 
         var store = _fixture.BuildMessageStore();
-        var goodOutgoing = ObjectMother.Envelope();
-        goodOutgoing.Destination = GoodDestination;
-        goodOutgoing.DeliverBy = DateTimeOffset.UtcNow.AddMinutes(5);
-        await store.Outbox.StoreOutgoingAsync(goodOutgoing, MongoConstants.AnyNode);
+        var goodOutgoing = await storeGoodOutgoingAsync(store);
 
         var agent = new MongoDbDurabilityAgent(host.GetRuntime(), store);
 
@@ -148,6 +147,15 @@ public class recovery_isolation
                 opts.UseMongoDbPersistence(AppFixture.DatabaseName);
             }).StartAsync(ct);
 
+    private static async Task<Envelope> storeGoodOutgoingAsync(MongoDbMessageStore store)
+    {
+        var envelope = ObjectMother.Envelope();
+        envelope.Destination = GoodDestination;
+        envelope.DeliverBy = DateTimeOffset.UtcNow.AddMinutes(5);
+        await store.Outbox.StoreOutgoingAsync(envelope, MongoConstants.AnyNode);
+        return envelope;
+    }
+
     /// <summary>
     /// Runs the recovery loop until everything the fault leaves recoverable is recovered and the expected error text was
     /// logged, or 8 seconds pass.
@@ -169,10 +177,7 @@ public class recovery_isolation
         await store.Inbox.MoveToDeadLetterStorageAsync(letter, new InvalidOperationException("boom"));
         await store.DeadLetters.ReplayAsync(new DeadLetterEnvelopeQuery { MessageIds = [letter.Id] }, ct);
 
-        var goodOutgoing = ObjectMother.Envelope();
-        goodOutgoing.Destination = GoodDestination;
-        goodOutgoing.DeliverBy = DateTimeOffset.UtcNow.AddMinutes(5);
-        await store.Outbox.StoreOutgoingAsync(goodOutgoing, MongoConstants.AnyNode);
+        var goodOutgoing = await storeGoodOutgoingAsync(store);
 
         var goodIncoming = ObjectMother.Envelope();
         goodIncoming.Destination = GoodListener;

@@ -15,7 +15,8 @@ internal sealed class ErrorCapture(ConcurrentQueue<string> errors, string catego
     private sealed class Logger(string category, ConcurrentQueue<string> errors, string categoryPrefix) : ILogger
     {
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Error && category.StartsWith(categoryPrefix);
+        public bool IsEnabled(LogLevel logLevel)
+            => logLevel >= LogLevel.Error && category.StartsWith(categoryPrefix, StringComparison.Ordinal);
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
             Func<TState, Exception?, string> formatter)

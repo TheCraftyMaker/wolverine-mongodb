@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using MongoDB.Driver;
 using Shouldly;
 using Wolverine.ComplianceTests;
@@ -22,10 +24,13 @@ public class outbox_recovery
     {
         await _fixture.ClearAll();
 
+        var errors = new ConcurrentQueue<string>();
         using var host = await Host.CreateDefaultBuilder()
+            .ConfigureLogging(logging => logging.AddProvider(new ErrorCapture(errors, typeof(MongoDbMessageStore).Namespace!)))
             .UseWolverine(opts =>
             {
                 opts.Durability.Mode = DurabilityMode.Solo;
+                opts.Durability.ScheduledJobFirstExecution = TimeSpan.FromHours(1);
                 opts.Services.AddSingleton<IMongoClient>(_fixture.Client);
                 opts.UseMongoDbPersistence(AppFixture.DatabaseName);
                 opts.PublishAllMessages().ToLocalQueue("durable-out").UseDurableInbox();
@@ -58,6 +63,9 @@ public class outbox_recovery
 
         // And the recovery feed itself must now be empty: the envelope is owned.
         (await store.Outbox.LoadOutgoingAsync(destination)).ShouldBeEmpty();
+
+        // A destination that throws after its claim is logged, not rethrown, so the claim above does not show the hand-off ran.
+        errors.ShouldBeEmpty();
     }
 
     [Fact]
