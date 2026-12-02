@@ -128,7 +128,7 @@ public class recovery_isolation
 
     private Task<IHost> startHostAsync(ConcurrentQueue<string> errors, CancellationToken ct)
         => Host.CreateDefaultBuilder()
-            .ConfigureLogging(logging => logging.AddProvider(new ErrorCapture(errors)))
+            .ConfigureLogging(logging => logging.AddProvider(new ErrorCapture(errors, typeof(MongoDbMessageStore).Namespace!)))
             .UseWolverine(opts =>
             {
                 opts.Durability.Mode = DurabilityMode.Solo;
@@ -263,25 +263,5 @@ public class recovery_isolation
             cancellationToken: ct);
 
         return new Outcome(deadLetters, unclaimedOutgoing, unclaimedIncoming, errors.ToArray());
-    }
-
-    /// <summary>Records the errors this library logs.</summary>
-    private sealed class ErrorCapture(ConcurrentQueue<string> errors) : ILoggerProvider
-    {
-        public ILogger CreateLogger(string categoryName) => new Logger(categoryName, errors);
-        public void Dispose() { }
-
-        private sealed class Logger(string category, ConcurrentQueue<string> errors) : ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-            public bool IsEnabled(LogLevel logLevel)
-                => logLevel >= LogLevel.Error && category.StartsWith(typeof(MongoDbMessageStore).Namespace!);
-
-            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-                Func<TState, Exception?, string> formatter)
-            {
-                if (IsEnabled(logLevel)) errors.Enqueue($"{category}: {formatter(state, exception)}");
-            }
-        }
     }
 }
