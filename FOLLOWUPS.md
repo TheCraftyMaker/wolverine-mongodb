@@ -80,13 +80,13 @@ Promote to GitHub issues before the first public release.
   (`MongoDbMessageStore.NodeAgents.cs`) — the operational surface `INodeAgentPersistence`
   owns. It does **not** clear the counter, locks, node-records, or agent-restriction
   collections. `IMessageStoreAdmin.RebuildAsync`/`ClearAllAsync`
-  (`MongoDbMessageStore.Admin.cs`) is the full system reset: it clears all six system
+  (`MongoDbMessageStore.Admin.cs`) is the full system reset: it clears all twelve system
   collections plus every `wolverine_saga_*` collection, and is what the test harness
   (`AppFixture.ClearAll()` → `RebuildAsync()`) actually calls. No code change; the
   boundary is now documented at the `ClearAllAsync` call site.
 
 - **Node-number reuse — decision (T4.6, 2026-07-05: document/defer).** The counter
-  (`wolverine_counters` / `node_number`, `MongoDbMessageStore.NodeAgents.cs:16-20`) is a pure
+  (`wolverine_counters` / `node_number`, `PersistAsync` in `MongoDbMessageStore.NodeAgents.cs`) is a pure
   monotonic increment; once a node deregisters, its slot is freed from `wolverine_nodes` but the
   counter value never decreases, so the next registering node gets `count + 1`, not the freed
   slot. **Decision: acceptable, deferred post-1.0.** Node numbers are short-lived coordination
@@ -96,7 +96,7 @@ Promote to GitHub issues before the first public release.
   redesigning the allocation scheme — no code change now.
 
 - **Unqualified `IMongoDatabase` singleton registration — resolved (T4.3, 2026-07-05: documented as a consumer constraint).**
-  `UseMongoDbPersistence` registers a single unkeyed `IMongoDatabase` (`WolverineMongoDbExtensions.cs:59-60`).
+  `UseMongoDbPersistence` registers a single unkeyed `IMongoDatabase` (`WolverineMongoDbExtensions.cs`).
   An app that also registers its own unkeyed `IMongoDatabase` collides with it (DI resolves the last
   registration for a single-service request). **Decision: document, do NOT switch to keyed/dedicated
   registration.** Every code-generated frame resolves the database by type — `TransactionalFrame`
@@ -201,7 +201,7 @@ Promote to GitHub issues before the first public release.
 
 - **Index migration — decision (T4.6, 2026-07-05; re-affirmed post-1.0 2026-07-10: document/defer).**
   The hardening pass replaced single-field `executionTime` and outgoing `ownerId` indexes with
-  compound alternatives (`MongoDbMessageStore.Admin.cs:18-64`), and the outgoing `destination` and
+  compound alternatives (`EnsureIndexesAsync` in `MongoDbMessageStore.Admin.cs`), and the outgoing `destination` and
   `deliverBy` single-field indexes are no longer created, because no query uses them (#330).
   Deployments created earlier keep these indexes in place — MongoDB does not drop superseded indexes
   automatically, and `EnsureIndexesAsync` only creates, never drops. **Decision: harmless,
@@ -345,7 +345,7 @@ Each entry is a WolverineFx 6.65 capability this provider does not implement, wi
     RavenDb/Marten/EF Core/RDBMS providers, which call them directly: `SagaDescriptorBuilder.Build`,
     `WolverineOptions.HandlerGraph`, and `HandlerGraph.Container`. They are bridged via isolated,
     cached, non-throwing reflection in the three `Resolve*` methods of `MongoDbSagaStoreDiagnostics`,
-    each carrying a `// TODO(upstream)` marker. When this provider is moved into the Wolverine repo,
+    with one `TODO(upstream)` marker in the class remarks that covers all three. When this provider is moved into the Wolverine repo,
     add `Wolverine.MongoDB` to Wolverine's `[InternalsVisibleTo]` (alongside `Wolverine.RavenDb`) and
     collapse each reflective bridge to the direct member access every sibling provider uses — e.g.
     `buildDescriptor` becomes the one-liner
@@ -353,7 +353,7 @@ Each entry is a WolverineFx 6.65 capability this provider does not implement, wi
     reflection is pinned to and validated against the `external/wolverine` submodule (WolverineFx 6.x).
 
 - **Saga-specific indexes — decision (T4.6, 2026-07-05: document/defer).** `EnsureIndexesAsync`
-  (`MongoDbMessageStore.Admin.cs:18-64`) creates indexes on the system collections only (incoming,
+  (`MongoDbMessageStore.Admin.cs`) creates indexes on the system collections only (incoming,
   outgoing, dead-letter, node-records); saga collections (`wolverine_saga_*`) get only the
   implicit MongoDB `_id` unique index from the driver. **Decision: sufficient today, deferred.**
   The current saga access pattern is exclusively load/insert/update/delete by `_id` (via
@@ -466,8 +466,8 @@ Each entry is a WolverineFx 6.65 capability this provider does not implement, wi
   in-memory ledger, which the next leader does not inherit (the ledger is leader-only and in memory, in
   `NodeAgentController.EvaluateAssignments.cs`). Calling `TryClaimAssignmentAsync` at the top of `StartAgentAsync` and returning on
   `false` would put the arbitration on a single atomic write, so a re-driven start loses the claim and
-  never runs. Every provider already implements that method, this one at
-  `MongoDbMessageStore.NodeAgents.cs:134-153` (an `_id`-unique insert whose duplicate-key branch reports
+  never runs. Every provider already implements that method, this one,
+  `TryClaimAssignmentAsync` in `MongoDbMessageStore.NodeAgents.cs` (an `_id`-unique insert whose duplicate-key branch reports
   whether the surviving row already names this node), and core calls it from a single site today, the
   reconciliation sweep's "no durable row anywhere" branch (`NodeAgentController.Reconcile.cs:186`).
   Three things a patch would have to settle. `LeaderUri` is excluded from the sweep
