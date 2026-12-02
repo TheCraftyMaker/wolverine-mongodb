@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using MongoDB.Driver;
 using Shouldly;
+using Wolverine.Attributes;
 using Wolverine.ErrorHandling;
 using Wolverine.Http.Transport.Push;
 using Wolverine.Tracking;
@@ -33,6 +34,7 @@ public class push_receiver_claim_release
     public async Task a_retry_releases_the_claim_so_the_redelivery_runs()
     {
         await _fixture.ClearAll();
+        var ct = TestContext.Current.CancellationToken;
         using var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
@@ -42,12 +44,11 @@ public class push_receiver_claim_release
                 opts.Services.AddSingleton<IMongoClient>(_fixture.Client);
                 opts.UseMongoDbPersistence(AppFixture.DatabaseName);
                 opts.OnException<MongoClaimedPushRetryException>().Requeue();
-            }).StartAsync(TestContext.Current.CancellationToken);
+            }).StartAsync(ct);
 
         var runtime = host.GetRuntime();
         var receiver = new PushReceiver(runtime, Address, deduplicateWithInbox: true);
         var id = Guid.NewGuid();
-        var ct = TestContext.Current.CancellationToken;
 
         // The first delivery fails and asks the broker to retry, which releases the claim.
         (await receiver.ReceiveAsync(pushed(id), ct)).ShouldBe(PushReceiveOutcome.Retry);
@@ -76,10 +77,9 @@ public record MongoClaimedPush(Guid Id);
 public class MongoClaimedPushRetryException : Exception;
 
 /// <summary>
-/// Fails the first run of each message id and succeeds after that. The run count is static state: other hosts in
-/// this assembly use conventional discovery and find this handler too, and they can compile it because it needs no
-/// registered service.
+/// Fails the first run of each message id and succeeds after that.
 /// </summary>
+[WolverineIgnore]
 public static class MongoClaimedPushHandler
 {
     private static readonly ConcurrentDictionary<Guid, int> Runs = new();

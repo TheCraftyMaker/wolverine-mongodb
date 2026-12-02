@@ -2,7 +2,6 @@ using MongoDB.Driver;
 using Shouldly;
 using Wolverine.ComplianceTests;
 using Wolverine.MongoDB.Internals;
-using Wolverine.Persistence.Durability;
 
 namespace Wolverine.MongoDB.Tests;
 
@@ -40,22 +39,6 @@ public class delete_incoming_envelope
         (await readStatus(store, other)).ShouldBe(EnvelopeStatus.Incoming);
     }
 
-    [Fact]
-    public async Task a_released_claim_can_be_claimed_again()
-    {
-        await _fixture.ClearAll();
-        var store = _fixture.BuildMessageStore();
-
-        var envelope = incoming(DestinationOne);
-        await store.Inbox.StoreIncomingAsync(envelope);
-
-        await store.Inbox.DeleteIncomingEnvelopeAsync(envelope);
-
-        // The push receiver's redelivery stores a new Incoming claim under the same identity.
-        await Should.NotThrowAsync(() => store.Inbox.StoreIncomingAsync(envelope));
-        (await readStatus(store, envelope)).ShouldBe(EnvelopeStatus.Incoming);
-    }
-
     [Theory]
     [InlineData(EnvelopeStatus.Scheduled)]
     [InlineData(EnvelopeStatus.Handled)]
@@ -66,8 +49,8 @@ public class delete_incoming_envelope
 
         var envelope = incoming(DestinationOne);
         envelope.Status = status;
-        envelope.ScheduledTime = DateTimeOffset.UtcNow.AddMinutes(5);
-        envelope.KeepUntil = DateTimeOffset.UtcNow.AddMinutes(5);
+        if (status == EnvelopeStatus.Scheduled) envelope.ScheduledTime = DateTimeOffset.UtcNow.AddMinutes(5);
+        if (status == EnvelopeStatus.Handled) envelope.KeepUntil = DateTimeOffset.UtcNow.AddMinutes(5);
         await store.Inbox.StoreIncomingAsync(envelope);
         (await readStatus(store, envelope)).ShouldBe(status);
 
