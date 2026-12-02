@@ -110,11 +110,19 @@ public class recovery_isolation
         var errors = new ConcurrentQueue<string>();
         using var host = await startHostAsync(errors, ct);
 
-        var agent = new MongoDbDurabilityAgent(host.GetRuntime(), _fixture.BuildMessageStore());
+        var store = _fixture.BuildMessageStore();
+        var goodOutgoing = ObjectMother.Envelope();
+        goodOutgoing.Destination = GoodDestination;
+        goodOutgoing.DeliverBy = DateTimeOffset.UtcNow.AddMinutes(5);
+        await store.Outbox.StoreOutgoingAsync(goodOutgoing, MongoConstants.AnyNode);
+
+        var agent = new MongoDbDurabilityAgent(host.GetRuntime(), store);
 
         await Should.ThrowAsync<OperationCanceledException>(() => agent.RecoverAsync(new CancellationToken(canceled: true)));
 
-        errors.ShouldBeEmpty();
+        var outcome = await readOutcomeAsync(store, goodOutgoing.Id, errors, ct);
+        outcome.UnclaimedGoodOutgoing.ShouldBe(1);
+        outcome.Errors.ShouldBeEmpty();
     }
 
     private sealed record Outcome(

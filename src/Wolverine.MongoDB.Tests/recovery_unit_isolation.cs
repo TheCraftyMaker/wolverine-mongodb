@@ -31,25 +31,18 @@ public class recovery_unit_isolation
     [Fact]
     public async Task a_failing_unit_does_not_stop_the_units_after_it()
     {
-        var failure = new InvalidOperationException("no transport");
+        var noTransport = new InvalidOperationException("no transport");
+        var unreadable = new InvalidOperationException("unreadable");
 
-        await runAsync(["aaa-unknown://queue/x", "local://one", "local://two"],
-            (unit, _) => unit.StartsWith("aaa") ? throw failure : Task.CompletedTask, CancellationToken.None);
+        await runAsync(["aaa-unknown://queue/x", "local://one", "local://two"], (unit, _) => unit switch
+        {
+            "aaa-unknown://queue/x" => throw noTransport,
+            "local://one" => throw unreadable,
+            _ => Task.CompletedTask
+        }, CancellationToken.None);
 
         _ran.ShouldBe(["aaa-unknown://queue/x", "local://one", "local://two"]);
-        _logged.ShouldHaveSingleItem().ShouldBe(("aaa-unknown://queue/x", failure));
-    }
-
-    [Fact]
-    public async Task every_failing_unit_is_logged_under_its_own_name()
-    {
-        await runAsync(["incoming", "outgoing", "replay"],
-            (unit, _) => unit == "replay" ? Task.CompletedTask : throw new InvalidOperationException(unit),
-            CancellationToken.None);
-
-        _ran.ShouldBe(["incoming", "outgoing", "replay"]);
-        _logged.Select(x => x.Unit).ShouldBe(["incoming", "outgoing"]);
-        _logged.Select(x => x.Error.Message).ShouldBe(["incoming", "outgoing"]);
+        _logged.ShouldBe([("aaa-unknown://queue/x", noTransport), ("local://one", unreadable)]);
     }
 
     [Fact]
@@ -92,16 +85,6 @@ public class recovery_unit_isolation
             (_, _) => shutdown.CancelAsync(), shutdown.Token));
 
         _ran.ShouldBe(["first"]);
-        _logged.ShouldBeEmpty();
-    }
-
-    [Fact]
-    public async Task an_already_cancelled_run_starts_no_unit()
-    {
-        await Should.ThrowAsync<OperationCanceledException>(() => runAsync(["first"], (_, _) => Task.CompletedTask,
-            new CancellationToken(canceled: true)));
-
-        _ran.ShouldBeEmpty();
         _logged.ShouldBeEmpty();
     }
 
