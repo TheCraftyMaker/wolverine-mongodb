@@ -64,7 +64,7 @@ public class outbox_recovery
         // And the recovery feed itself must now be empty: the envelope is owned.
         (await store.Outbox.LoadOutgoingAsync(destination)).ShouldBeEmpty();
 
-        // A destination that throws after its claim is logged, not rethrown, so the claim above does not show the hand-off ran.
+        // A unit that throws is logged, not rethrown, so the assertions above cannot show on their own that the pass finished.
         errors.ShouldBeEmpty();
     }
 

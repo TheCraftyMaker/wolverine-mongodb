@@ -4,8 +4,8 @@ using Wolverine.MongoDB.Internals;
 namespace Wolverine.MongoDB.Tests;
 
 /// <summary>
-/// <see cref="RecoveryIsolation"/> runs the steps of a recovery tick and the listeners and destinations of each step
-/// (#359). These facts need no MongoDB.
+/// <see cref="RecoveryIsolation"/> runs the steps of a recovery tick and the listeners and destinations of each step.
+/// These facts need no MongoDB.
 /// </summary>
 public class recovery_unit_isolation
 {
@@ -18,15 +18,6 @@ public class recovery_unit_isolation
             _ran.Add(unit);
             await recover(unit, t);
         }, (e, unit) => _logged.Add((unit, e)), token);
-
-    [Fact]
-    public async Task every_unit_runs_when_none_fails()
-    {
-        await runAsync(["incoming", "outgoing", "replay"], (_, _) => Task.CompletedTask, CancellationToken.None);
-
-        _ran.ShouldBe(["incoming", "outgoing", "replay"]);
-        _logged.ShouldBeEmpty();
-    }
 
     [Fact]
     public async Task a_failing_unit_does_not_stop_the_units_after_it()

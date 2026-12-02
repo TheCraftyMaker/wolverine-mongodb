@@ -98,7 +98,7 @@ public class MongoDbDurabilityAgent : IAgent
 
     /// <summary>
     /// Runs one recovery tick. Each step runs even when an earlier step fails, so a failing inbox or outbox pass does not
-    /// stop dead-letter replay (#359).
+    /// stop dead-letter replay.
     /// </summary>
     internal Task RecoverAsync(CancellationToken token)
     {

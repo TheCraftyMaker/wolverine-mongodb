@@ -115,7 +115,7 @@ public class durability_agent_shutdown
         await _fixture.ClearAll();
         var errors = new ConcurrentQueue<string>();
         using var host = await Host.CreateDefaultBuilder()
-            .ConfigureLogging(logging => logging.AddProvider(new ErrorCapture(errors)))
+            .ConfigureLogging(logging => logging.AddProvider(new ErrorCapture(errors, typeof(MongoDbDurabilityAgent).FullName!)))
             .UseWolverine(opts =>
             {
                 opts.Durability.Mode = DurabilityMode.Solo;
@@ -134,6 +134,6 @@ public class durability_agent_shutdown
         // The cancellation reaches the loop that runs the tick, which then ends like the other durability loops.
         await Should.ThrowAsync<OperationCanceledException>(() => tick);
 
-        errors.Where(x => x.StartsWith(typeof(MongoDbDurabilityAgent).FullName!)).ShouldBeEmpty();
+        errors.ShouldBeEmpty();
     }
 }

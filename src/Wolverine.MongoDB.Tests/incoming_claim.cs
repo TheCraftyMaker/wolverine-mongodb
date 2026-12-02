@@ -165,7 +165,7 @@ public class incoming_claim
         doc.Status.ShouldBe(EnvelopeStatus.Scheduled);
         doc.OwnerId.ShouldBe(MongoConstants.AnyNode);
 
-        // A listener that throws is logged, not rethrown. No error shows the row is unchanged because the claim refused it.
+        // A unit that throws is logged, not rethrown, so the assertions above cannot show on their own that the pass finished.
         errors.ShouldBeEmpty();
     }
 

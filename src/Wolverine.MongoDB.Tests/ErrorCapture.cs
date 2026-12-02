@@ -4,10 +4,10 @@ using Microsoft.Extensions.Logging;
 namespace Wolverine.MongoDB.Tests;
 
 /// <summary>
-/// Records each error a host logs as <c>{category}: {message}</c>. With a <paramref name="categoryPrefix"/>, it records only the
-/// errors of categories that start with it.
+/// Records each error a host logs as <c>{category}: {message}</c>, for the categories that start with
+/// <paramref name="categoryPrefix"/>.
 /// </summary>
-internal sealed class ErrorCapture(ConcurrentQueue<string> errors, string categoryPrefix = "") : ILoggerProvider
+internal sealed class ErrorCapture(ConcurrentQueue<string> errors, string categoryPrefix) : ILoggerProvider
 {
     public ILogger CreateLogger(string categoryName) => new Logger(categoryName, errors, categoryPrefix);
     public void Dispose() { }

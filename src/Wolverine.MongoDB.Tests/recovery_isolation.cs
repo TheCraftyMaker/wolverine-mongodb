@@ -14,7 +14,7 @@ namespace Wolverine.MongoDB.Tests;
 
 /// <summary>
 /// One recovery unit that throws (an outbox destination, an inbox listener, a whole step) must not stop the
-/// other units or the steps that run after it in the same recovery tick (#359).
+/// other units or the steps that run after it in the same recovery tick.
 /// </summary>
 [Collection("mongodb")]
 public class recovery_isolation

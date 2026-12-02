@@ -71,7 +71,7 @@ public class outgoing_recovery_contention
         var mineDoc = await outgoing.Find(Builders<OutgoingMessage>.Filter.Eq(x => x.Id, mine.Id)).SingleAsync(TestContext.Current.CancellationToken);
         mineDoc.OwnerId.ShouldBe(runtime.DurabilitySettings.AssignedNodeNumber);
 
-        // A hand-off that throws after the claim is logged, not rethrown, so the owners above do not show that it ran.
+        // A unit that throws is logged, not rethrown, so the assertions above cannot show on their own that the pass finished.
         errors.ShouldBeEmpty();
     }
 
@@ -139,7 +139,7 @@ public class outgoing_recovery_contention
             .Project(x => x.OwnerId).ToListAsync(TestContext.Current.CancellationToken);
         owners.ShouldAllBe(x => x == (competitorWinsEverything ? competitorNode : runtime.DurabilitySettings.AssignedNodeNumber));
 
-        // A destination that throws is logged, not rethrown, so the assertions above need the pass to have finished cleanly.
+        // A unit that throws is logged, not rethrown, so the assertions above cannot show on their own that the pass finished.
         errors.ShouldBeEmpty();
     }
 }
