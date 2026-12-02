@@ -55,12 +55,10 @@ public partial class MongoDbMessageStore : IMessageStoreWithAgentSupport
             : e => $"{e.Id}|{e.Destination?.ToString().Replace(":/", "").TrimEnd('/')}";
 
         // The dead-letter document key follows the same identity unit as the inbox, but stays a
-        // Guid so the BSON type of _id never changes. Capture the local rather than the field so
-        // the dependency between the two assignments is explicit.
-        var inboxIdentity = _inboxIdentity;
+        // Guid so the BSON type of _id never changes.
         _deadLetterKey = options.Durability.MessageIdentity == MessageIdentity.IdOnly
             ? e => e.Id
-            : e => DeadLetterIdentity.Derive(inboxIdentity(e));
+            : e => DeadLetterIdentity.Derive(_inboxIdentity(e));
 
         Incoming = _database.GetCollection<IncomingMessage>(MongoConstants.IncomingCollection);
         Outgoing = _database.GetCollection<OutgoingMessage>(MongoConstants.OutgoingCollection);
@@ -76,7 +74,9 @@ public partial class MongoDbMessageStore : IMessageStoreWithAgentSupport
     public MessageStoreRole Role { get; set; } = MessageStoreRole.Main;
     public List<string> TenantIds { get; } = new();
     public string Name => _databaseName;
-    public Uri Uri => new($"{PersistenceConstants.AgentScheme}://mongodb/durability");
+    internal static readonly Uri DurabilityAgentUri = new($"{PersistenceConstants.AgentScheme}://mongodb/durability");
+
+    public Uri Uri => DurabilityAgentUri;
     public bool HasDisposed { get; set; }
 
     public IMessageInbox Inbox => this;

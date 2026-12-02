@@ -5,7 +5,6 @@ using JasperFx.Core.Reflection;
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
 using Wolverine.Persistence;
-using Wolverine.Persistence.Sagas;
 
 namespace Wolverine.MongoDB.Internals;
 
@@ -199,7 +198,7 @@ public static class MongoEntityOperations
         var find = session is null
             ? collection.Find(Builders<T>.Filter.Empty)
             : collection.Find(session, Builders<T>.Filter.Empty);
-        return find.Limit(1).FirstOrDefaultAsync(cancellationToken)!;
+        return find.FirstOrDefaultAsync(cancellationToken)!;
     }
 
     /// <summary>

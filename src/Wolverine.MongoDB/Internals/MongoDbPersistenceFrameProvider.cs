@@ -66,8 +66,7 @@ public class MongoDbPersistenceFrameProvider : IPersistenceFrameProvider
         }
 
         var serviceDependencies = chain
-            .ServiceDependencies(container, new[] { typeof(IMongoDatabase), typeof(IMongoClient) })
-            .ToArray();
+            .ServiceDependencies(container, new[] { typeof(IMongoDatabase), typeof(IMongoClient) });
 
         return serviceDependencies.Any(x =>
             x == typeof(IMongoDatabase)

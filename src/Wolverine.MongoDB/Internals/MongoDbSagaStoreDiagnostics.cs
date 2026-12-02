@@ -153,7 +153,7 @@ internal sealed class MongoDbSagaStoreDiagnostics : ISagaStoreDiagnostics
         if (!sagaIndex().TryGetValue(sagaTypeName, out var sagaType))
             return Array.Empty<SagaInstanceState>();
 
-        var clamped = count <= 0 ? 0 : Math.Min(count, 1000);
+        var clamped = Math.Clamp(count, 0, 1000);
         if (clamped == 0) return Array.Empty<SagaInstanceState>();
 
         MongoIdentityMapping.EnsureIdMember(sagaType);

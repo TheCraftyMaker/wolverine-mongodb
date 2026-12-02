@@ -39,8 +39,8 @@ public partial class MongoDbMessageStore : INodeAgentPersistence
         var assignmentsTask = AssignmentDocs.Find(FilterDefinition<AgentAssignmentDocument>.Empty).ToListAsync(cancellationToken);
         await Task.WhenAll(nodesTask, assignmentsTask);
 
-        var assignmentsByNode = assignmentsTask.Result.ToLookup(a => a.NodeId);
-        return nodesTask.Result.Select(n =>
+        var assignmentsByNode = (await assignmentsTask).ToLookup(a => a.NodeId);
+        return (await nodesTask).Select(n =>
         {
             var w = n.ToWolverineNode();
             w.ActiveAgents = assignmentsByNode[n.Id].Select(a => new Uri(a.AgentUri)).ToList();

@@ -13,7 +13,7 @@ public partial class MongoDbMessageStore : IMessageStoreAdmin
         await EnsureIndexesAsync();
     }
 
-    public async Task MigrateAsync() => await EnsureIndexesAsync();
+    public Task MigrateAsync() => EnsureIndexesAsync();
 
     private async Task EnsureIndexesAsync()
     {

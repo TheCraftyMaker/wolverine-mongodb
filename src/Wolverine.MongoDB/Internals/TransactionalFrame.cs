@@ -4,7 +4,6 @@ using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
 using MongoDB.Driver;
 using Wolverine.Persistence;
-using Wolverine.Persistence.Sagas;
 using Wolverine.Runtime;
 
 namespace Wolverine.MongoDB.Internals;

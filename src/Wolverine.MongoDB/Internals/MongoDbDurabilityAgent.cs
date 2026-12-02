@@ -29,7 +29,7 @@ public class MongoDbDurabilityAgent : IAgent
         _parent = parent;
         _settings = runtime.DurabilitySettings;
 
-        Uri = new Uri($"{PersistenceConstants.AgentScheme}://mongodb/durability");
+        Uri = MongoDbMessageStore.DurabilityAgentUri;
 
         _logger = runtime.LoggerFactory.CreateLogger<MongoDbDurabilityAgent>();
 
@@ -43,9 +43,9 @@ public class MongoDbDurabilityAgent : IAgent
         return Task.CompletedTask;
     }
 
-    internal void StartTimers()
+    private void StartTimers()
     {
-        var recoveryStart = _settings.ScheduledJobFirstExecution.Add(new Random().Next(0, 1000).Milliseconds());
+        var recoveryStart = _settings.ScheduledJobFirstExecution.Add(Random.Shared.Next(0, 1000).Milliseconds());
 
         // The loops read this copy, never _combined itself: StopAsync disposes _combined once its bounded
         // wait ends, and a loop still running past that wait would throw ObjectDisposedException on
@@ -252,7 +252,7 @@ public class MongoDbDurabilityAgent : IAgent
         {
             await _cancellation.CancelAsync();
 
-            var loops = new[] { _recoveryTask, _scheduledJob, _nodeRecordPruning, _orphanSweep }.Where(t => t is not null).Select(t => t!).ToArray();
+            var loops = new[] { _recoveryTask, _scheduledJob, _nodeRecordPruning, _orphanSweep }.OfType<Task>().ToArray();
             if (loops.Length > 0)
             {
                 try

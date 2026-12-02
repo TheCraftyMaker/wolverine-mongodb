@@ -7,7 +7,6 @@ using Wolverine.Runtime;
 using Wolverine.Runtime.Serialization;
 using Wolverine.Runtime.WorkerQueues;
 using Wolverine.Transports;
-using Wolverine.Transports.Sending;
 
 namespace Wolverine.MongoDB.Internals;
 
@@ -491,8 +490,16 @@ public partial class MongoDbMessageStore
         }
 
         var outgoing = await LoadOutgoingAsync(sendingAgent.Destination);
-        var expired = outgoing.Where(x => x.IsExpired()).ToArray();
-        var good = outgoing.Where(x => !x.IsExpired()).ToArray();
+        // One pass, so an envelope that expires mid-tick lands in exactly one list.
+        var expiredEnvelopes = new List<Envelope>();
+        var goodEnvelopes = new List<Envelope>();
+        foreach (var envelope in outgoing)
+        {
+            (envelope.IsExpired() ? expiredEnvelopes : goodEnvelopes).Add(envelope);
+        }
+
+        var expired = expiredEnvelopes.ToArray();
+        var good = goodEnvelopes.ToArray();
 
         if (expired.Length > 0)
         {

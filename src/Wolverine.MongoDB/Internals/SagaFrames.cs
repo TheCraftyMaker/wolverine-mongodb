@@ -3,7 +3,6 @@ using JasperFx.CodeGeneration.Frames;
 using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
 using MongoDB.Driver;
-using Wolverine.Persistence.Sagas;
 
 namespace Wolverine.MongoDB.Internals;
 
