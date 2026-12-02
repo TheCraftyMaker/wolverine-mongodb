@@ -61,9 +61,7 @@ public class MongoDbDurabilityAgent : IAgent
             {
                 try
                 {
-                    await _parent.RecoverOrphanedIncomingAsync(_runtime, token);
-                    await _parent.RecoverOrphanedOutgoingAsync(_runtime, token);
-                    await _parent.ReplayDeadLettersAsync(token);
+                    await RecoverAsync(token);
                 }
                 catch (Exception e) when (!token.IsCancellationRequested)
                 {
@@ -96,6 +94,23 @@ public class MongoDbDurabilityAgent : IAgent
 
         startNodeRecordPruning(token);
         startOrphanSweep(recoveryStart, token);
+    }
+
+    /// <summary>
+    /// One recovery tick. Each step runs even when an earlier one fails, so a failing inbox or outbox pass never stops
+    /// dead-letter replay (#359).
+    /// </summary>
+    internal Task RecoverAsync(CancellationToken token)
+    {
+        (string Name, Func<CancellationToken, Task> Run)[] steps =
+        [
+            ("incoming recovery", t => _parent.RecoverOrphanedIncomingAsync(_runtime, t)),
+            ("outgoing recovery", t => _parent.RecoverOrphanedOutgoingAsync(_runtime, t)),
+            ("dead-letter replay", _parent.ReplayDeadLettersAsync)
+        ];
+
+        return RecoveryIsolation.RunEachAsync(steps, (step, t) => step.Run(t),
+            (e, step) => _logger.LogError(e, "Recovery step {Step} failed", step.Name), token);
     }
 
     /// <summary>
