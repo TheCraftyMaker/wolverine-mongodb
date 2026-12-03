@@ -29,16 +29,7 @@ public class recovery_hand_off_release
         await _fixture.ClearAll();
         var store = _fixture.BuildMessageStore();
         var listener = new Uri("local://refused");
-        var ids = new List<Guid>();
-        for (var i = 0; i < 3; i++)
-        {
-            var envelope = ObjectMother.Envelope();
-            envelope.Destination = listener;
-            envelope.Status = EnvelopeStatus.Incoming;
-            envelope.OwnerId = MongoConstants.AnyNode;
-            await store.Inbox.StoreIncomingAsync(envelope);
-            ids.Add(envelope.Id);
-        }
+        var ids = await storeIncomingAsync(store, listener, 3);
 
         // The listener takes the first envelope it is offered and throws on the second, as a local queue does when it
         // stops part way through a batch.
@@ -67,7 +58,7 @@ public class recovery_hand_off_release
         var owners = await incomingOwners(store, ids);
         owners[accepted[0]].ShouldBe(settings.AssignedNodeNumber, "the listener took this one, so releasing it would run it twice");
         owners.Where(x => x.Key != accepted[0]).ShouldAllBe(x => x.Value == MongoConstants.AnyNode);
-        errors.ShouldNotBeEmpty();
+        errors.ShouldHaveSingleItem().ShouldContain(listener.ToString());
     }
 
     [Fact]
@@ -76,15 +67,7 @@ public class recovery_hand_off_release
         await _fixture.ClearAll();
         var store = _fixture.BuildMessageStore();
         var destination = new Uri("local://unsendable");
-        var ids = new List<Guid>();
-        for (var i = 0; i < 3; i++)
-        {
-            var envelope = ObjectMother.Envelope();
-            envelope.Destination = destination;
-            envelope.DeliverBy = DateTimeOffset.UtcNow.AddMinutes(5);
-            await store.Outbox.StoreOutgoingAsync(envelope, MongoConstants.AnyNode);
-            ids.Add(envelope.Id);
-        }
+        var ids = await storeOutgoingAsync(store, destination, 3);
 
         // The sender takes the first envelope and throws on the second. It may already hold the second one, so only
         // the envelopes it was never offered may go back to any node.
@@ -115,7 +98,7 @@ public class recovery_hand_off_release
         }
 
         owners.Where(x => !offered.Contains(x.Key)).ShouldAllBe(x => x.Value == MongoConstants.AnyNode);
-        errors.ShouldNotBeEmpty();
+        errors.ShouldHaveSingleItem().ShouldContain(destination.ToString());
     }
 
     [Fact]
@@ -159,15 +142,7 @@ public class recovery_hand_off_release
         await _fixture.ClearAll();
         var store = _fixture.BuildMessageStore();
         var destination = new Uri("local://sent-elsewhere");
-        var ids = new List<Guid>();
-        for (var i = 0; i < 3; i++)
-        {
-            var envelope = ObjectMother.Envelope();
-            envelope.Destination = destination;
-            envelope.DeliverBy = DateTimeOffset.UtcNow.AddMinutes(5);
-            await store.Outbox.StoreOutgoingAsync(envelope, MongoConstants.AnyNode);
-            ids.Add(envelope.Id);
-        }
+        var ids = await storeOutgoingAsync(store, destination, 3);
 
         // The sender throws on the first envelope. Before it does, another node takes one of the other rows.
         var offered = Guid.Empty;
@@ -245,6 +220,21 @@ public class recovery_hand_off_release
             envelope.Status = EnvelopeStatus.Incoming;
             envelope.OwnerId = MongoConstants.AnyNode;
             await store.Inbox.StoreIncomingAsync(envelope);
+            ids.Add(envelope.Id);
+        }
+
+        return ids;
+    }
+
+    private static async Task<List<Guid>> storeOutgoingAsync(MongoDbMessageStore store, Uri destination, int count)
+    {
+        var ids = new List<Guid>();
+        for (var i = 0; i < count; i++)
+        {
+            var envelope = ObjectMother.Envelope();
+            envelope.Destination = destination;
+            envelope.DeliverBy = DateTimeOffset.UtcNow.AddMinutes(5);
+            await store.Outbox.StoreOutgoingAsync(envelope, MongoConstants.AnyNode);
             ids.Add(envelope.Id);
         }
 
