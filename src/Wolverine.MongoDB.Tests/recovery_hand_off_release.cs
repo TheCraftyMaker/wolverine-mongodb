@@ -207,6 +207,41 @@ public class recovery_hand_off_release
         errors.ShouldBeEmpty();
     }
 
+    [Fact]
+    public async Task a_stop_during_the_outbox_hand_off_releases_the_rest_and_logs_no_error()
+    {
+        await _fixture.ClearAll();
+        var store = _fixture.BuildMessageStore();
+        var destination = new Uri("local://stopping-sender");
+        var ids = await storeOutgoingAsync(store, destination, 3);
+
+        // The host stops while the sender takes the first envelope.
+        using var stopping = new CancellationTokenSource();
+        var offered = new List<Guid>();
+        var (sender, senderStub) = Stub<ISendingAgent>.Create();
+        senderStub.Members["get_Latched"] = _ => false;
+        senderStub.Members["get_Destination"] = _ => destination;
+        senderStub.Members["EnqueueOutgoingAsync"] = args =>
+        {
+            offered.Add(((Envelope)args![0]!).Id);
+            stopping.Cancel();
+            return ValueTask.CompletedTask;
+        };
+
+        var (endpoints, endpointsStub) = Stub<IEndpointCollection>.Create();
+        endpointsStub.Members["GetOrBuildSendingAgent"] = _ => sender;
+        var settings = new DurabilitySettings();
+        var errors = new ConcurrentQueue<string>();
+
+        await store.RecoverOrphanedOutgoingAsync(runtimeFor(endpoints, settings, errors), stopping.Token);
+
+        offered.Count.ShouldBe(1);
+        var owners = await outgoingOwners(store, ids);
+        owners[offered[0]].ShouldBe(settings.AssignedNodeNumber);
+        owners.Where(x => x.Key != offered[0]).ShouldAllBe(x => x.Value == MongoConstants.AnyNode);
+        errors.ShouldBeEmpty();
+    }
+
     // The number of another live node. The store's own number is a random hash, so the two do not meet in practice.
     private const int OtherNode = 4242;
 
