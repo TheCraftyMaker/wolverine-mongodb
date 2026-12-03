@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Reflection;
 using Microsoft.Extensions.Logging;
 using MongoDB.Driver;
 using MongoDB.Driver.Core.Events;
@@ -23,6 +22,9 @@ public class recovery_hand_off_release
 {
     private readonly AppFixture _fixture;
     public recovery_hand_off_release(AppFixture fixture) => _fixture = fixture;
+
+    // The number of another live node. The store's own number is a random hash, so the two do not meet in practice.
+    private const int OtherNode = 4242;
 
     [Fact]
     public async Task rows_claimed_for_a_listener_that_refuses_them_are_released_again()
@@ -312,9 +314,6 @@ public class recovery_hand_off_release
         errors.ShouldHaveSingleItem().ShouldContain(listener.ToString());
     }
 
-    // The number of another live node. The store's own number is a random hash, so the two do not meet in practice.
-    private const int OtherNode = 4242;
-
     private static async Task<List<Guid>> storeIncomingAsync(MongoDbMessageStore store, Uri listener, int count)
     {
         var ids = new List<Guid>();
@@ -363,22 +362,5 @@ public class recovery_hand_off_release
         var loggerFactory = LoggerFactory.Create(x => x.AddProvider(new ErrorCapture(errors, typeof(MongoDbMessageStore).Namespace!)));
         runtimeStub.Members["get_LoggerFactory"] = _ => loggerFactory;
         return runtime;
-    }
-}
-
-/// <summary>
-/// A stand-in for an interface that answers only the members a test sets up and throws for any other.
-/// </summary>
-internal class Stub<T> : DispatchProxy where T : class
-{
-    public readonly Dictionary<string, Func<object?[]?, object?>> Members = new();
-
-    protected override object? Invoke(MethodInfo? method, object?[]? args)
-        => Members.TryGetValue(method!.Name, out var member) ? member(args) : throw new NotSupportedException(method.Name);
-
-    public static (T Proxy, Stub<T> Stub) Create()
-    {
-        var proxy = Create<T, Stub<T>>();
-        return (proxy, (Stub<T>)(object)proxy);
     }
 }

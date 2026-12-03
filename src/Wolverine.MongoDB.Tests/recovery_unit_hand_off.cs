@@ -26,7 +26,7 @@ public class recovery_unit_hand_off
         {
             _released.AddRange(rest);
             return Task.CompletedTask;
-        }), _logger, "local://unit", token);
+        }), _logger, new Uri("local://unit"), token);
 
     private Func<Envelope, Task> throwOn(int index, Exception error)
         => envelope => envelope == _claimed[index] ? Task.FromException(error) : Task.CompletedTask;
