@@ -14,6 +14,7 @@ public class recovery_unit_hand_off
     private readonly Envelope[] _claimed = [ObjectMother.Envelope(), ObjectMother.Envelope(), ObjectMother.Envelope()];
     private readonly List<Envelope> _taken = [];
     private readonly List<Envelope> _released = [];
+    private int _releaseCalls;
     private readonly RecordingLogger _logger = new();
 
     private Task handOverAsync(Func<Envelope, Task> handOver, bool failedMayBeTaken, CancellationToken token,
@@ -24,6 +25,7 @@ public class recovery_unit_hand_off
             _taken.Add(envelope);
         }, failedMayBeTaken, release ?? (rest =>
         {
+            _releaseCalls++;
             _released.AddRange(rest);
             return Task.CompletedTask;
         }), _logger, new Uri("local://unit"), token);
@@ -37,7 +39,7 @@ public class recovery_unit_hand_off
         await handOverAsync(_ => Task.CompletedTask, failedMayBeTaken: false, CancellationToken.None);
 
         _taken.ShouldBe(_claimed);
-        _released.ShouldBeEmpty();
+        _releaseCalls.ShouldBe(0);
     }
 
     [Fact]
@@ -72,7 +74,8 @@ public class recovery_unit_hand_off
         await Should.ThrowAsync<InvalidOperationException>(() => handOverAsync(
             throwOn(2, new InvalidOperationException("boom")), failedMayBeTaken: true, CancellationToken.None));
 
-        _released.ShouldBeEmpty();
+        // An empty release would still be a database round trip.
+        _releaseCalls.ShouldBe(0);
     }
 
     [Fact]
