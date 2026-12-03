@@ -21,7 +21,7 @@ internal static class RecoveryHandOff
         {
             if (token.IsCancellationRequested)
             {
-                await releaseRestAsync(claimed, i, release, logger, unit, token);
+                await releaseRestAsync(claimed, i, release, logger, unit);
                 return;
             }
 
@@ -31,14 +31,14 @@ internal static class RecoveryHandOff
             }
             catch (Exception)
             {
-                await releaseRestAsync(claimed, failedMayBeTaken ? i + 1 : i, release, logger, unit, token);
+                await releaseRestAsync(claimed, failedMayBeTaken ? i + 1 : i, release, logger, unit);
                 throw;
             }
         }
     }
 
     private static async Task releaseRestAsync(IReadOnlyList<Envelope> claimed, int start,
-        Func<IReadOnlyList<Envelope>, Task> release, ILogger logger, object unit, CancellationToken token)
+        Func<IReadOnlyList<Envelope>, Task> release, ILogger logger, object unit)
     {
         if (start >= claimed.Count)
         {
@@ -52,10 +52,10 @@ internal static class RecoveryHandOff
         }
         catch (Exception e)
         {
-            // The release failure is logged, not rethrown, so the caller still gets the hand-off failure. On shutdown it is
-            // only a warning, because the runtime then releases every row this node owns.
-            logger.Log(token.IsCancellationRequested ? LogLevel.Warning : LogLevel.Error, e,
-                "Error trying to release {Count} recovered messages for {Unit} back to any node", rest.Count, unit);
+            // The release failure is logged, not rethrown, so the caller still gets the hand-off failure. The rows then stay
+            // owned by this node until it stops or restarts.
+            logger.LogError(e, "Error trying to release {Count} recovered messages for {Unit} back to any node", rest.Count,
+                unit);
         }
     }
 }

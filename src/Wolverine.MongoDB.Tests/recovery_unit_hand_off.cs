@@ -69,16 +69,10 @@ public class recovery_unit_hand_off
     [Fact]
     public async Task a_failure_on_the_last_envelope_that_may_have_been_taken_releases_nothing()
     {
-        var released = false;
-
         await Should.ThrowAsync<InvalidOperationException>(() => handOverAsync(
-            throwOn(2, new InvalidOperationException("boom")), failedMayBeTaken: true, CancellationToken.None, _ =>
-            {
-                released = true;
-                return Task.CompletedTask;
-            }));
+            throwOn(2, new InvalidOperationException("boom")), failedMayBeTaken: true, CancellationToken.None));
 
-        released.ShouldBeFalse();
+        _released.ShouldBeEmpty();
     }
 
     [Fact]
@@ -98,15 +92,6 @@ public class recovery_unit_hand_off
     }
 
     [Fact]
-    public async Task a_cancelled_token_hands_over_nothing_and_releases_everything()
-    {
-        await handOverAsync(_ => Task.CompletedTask, failedMayBeTaken: false, new CancellationToken(canceled: true));
-
-        _taken.ShouldBeEmpty();
-        _released.ShouldBe(_claimed);
-    }
-
-    [Fact]
     public async Task a_failed_release_is_logged_and_does_not_hide_the_hand_off_failure()
     {
         var error = new InvalidOperationException("the listener was torn down");
@@ -120,16 +105,19 @@ public class recovery_unit_hand_off
         entry.Level.ShouldBe(LogLevel.Error);
         entry.Error.ShouldBeSameAs(releaseError);
         entry.Message.ShouldContain("local://unit");
-        entry.Message.ShouldContain("3");
+        entry.Message.ShouldContain("release 3 recovered messages");
     }
 
     [Fact]
-    public async Task a_failed_release_on_shutdown_is_not_logged_as_an_error()
+    public async Task a_failed_release_after_a_stop_is_still_logged_as_an_error()
     {
+        // The agent can stop on a live node, and the runtime's own release on shutdown has already run by then, so the
+        // rows this release missed stay owned.
         await handOverAsync(_ => Task.CompletedTask, failedMayBeTaken: false, new CancellationToken(canceled: true),
             _ => Task.FromException(new TimeoutException("the database is gone")));
 
-        _logger.Entries.ShouldHaveSingleItem().Level.ShouldBe(LogLevel.Warning);
+        _taken.ShouldBeEmpty();
+        _logger.Entries.ShouldHaveSingleItem().Level.ShouldBe(LogLevel.Error);
     }
 
     private sealed class RecordingLogger : ILogger

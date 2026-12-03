@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Reflection;
 using Microsoft.Extensions.Logging;
 using MongoDB.Driver;
+using MongoDB.Driver.Core.Events;
 using Shouldly;
 using Wolverine.ComplianceTests;
 using Wolverine.Configuration;
@@ -242,6 +243,75 @@ public class recovery_hand_off_release
         errors.ShouldBeEmpty();
     }
 
+    [Fact]
+    public async Task a_stop_while_the_outbox_claim_is_on_the_wire_releases_the_claimed_rows()
+    {
+        await _fixture.ClearAll();
+        var destination = new Uri("local://stopping-claim");
+        var ids = await storeOutgoingAsync(_fixture.BuildMessageStore(), destination, 3);
+
+        // The host stops once the claim has reached the server, so the server applies it while the pass waits for the reply.
+        using var stopping = new CancellationTokenSource();
+        var settings = MongoClientSettings.FromConnectionString(_fixture.ConnectionString);
+        settings.ClusterConfigurator = cb => cb.Subscribe<CommandStartedEvent>(e =>
+        {
+            if (e.CommandName == "update" && e.Command["update"] == MongoConstants.OutgoingCollection) stopping.Cancel();
+        });
+        using var client = new MongoClient(settings);
+        var store = new MongoDbMessageStore(client, AppFixture.DatabaseName, new WolverineOptions());
+
+        var offered = new List<Guid>();
+        var (sender, senderStub) = Stub<ISendingAgent>.Create();
+        senderStub.Members["get_Latched"] = _ => false;
+        senderStub.Members["get_Destination"] = _ => destination;
+        senderStub.Members["EnqueueOutgoingAsync"] = args =>
+        {
+            offered.Add(((Envelope)args![0]!).Id);
+            return ValueTask.CompletedTask;
+        };
+
+        var (endpoints, endpointsStub) = Stub<IEndpointCollection>.Create();
+        endpointsStub.Members["GetOrBuildSendingAgent"] = _ => sender;
+        var errors = new ConcurrentQueue<string>();
+
+        await store.RecoverOrphanedOutgoingAsync(runtimeFor(endpoints, new DurabilitySettings(), errors), stopping.Token);
+
+        stopping.IsCancellationRequested.ShouldBeTrue();
+        offered.ShouldBeEmpty();
+        (await outgoingOwners(store, ids)).Values.ShouldAllBe(x => x == MongoConstants.AnyNode);
+        errors.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task the_inbox_release_finds_a_row_whose_envelope_the_listener_rewrote()
+    {
+        await _fixture.ClearAll();
+        var options = new WolverineOptions();
+        options.Durability.MessageIdentity = MessageIdentity.IdAndDestination;
+        var store = new MongoDbMessageStore(_fixture.Client, AppFixture.DatabaseName, options);
+        var listener = new Uri("local://rewritten");
+        var ids = await storeIncomingAsync(store, listener, 2);
+
+        // In this mode the inbox key includes the destination. The listener marks the envelope received, which sets its
+        // destination, and then throws.
+        var (circuit, circuitStub) = Stub<IListenerCircuit>.Create();
+        circuitStub.Members["get_Status"] = _ => ListeningStatus.Accepting;
+        circuitStub.Members["EnqueueDirectlyAsync"] = args =>
+        {
+            ((IEnumerable<Envelope>)args![0]!).Single().Destination = new Uri("local://somewhere-else");
+            return Task.FromException(new InvalidOperationException("the listener was torn down"));
+        };
+
+        var (endpoints, endpointsStub) = Stub<IEndpointCollection>.Create();
+        endpointsStub.Members["FindListenerCircuit"] = _ => circuit;
+        var errors = new ConcurrentQueue<string>();
+
+        await store.RecoverOrphanedIncomingAsync(runtimeFor(endpoints, new DurabilitySettings(), errors), CancellationToken.None);
+
+        (await incomingOwners(store, ids)).Values.ShouldAllBe(x => x == MongoConstants.AnyNode);
+        errors.ShouldHaveSingleItem().ShouldContain(listener.ToString());
+    }
+
     // The number of another live node. The store's own number is a random hash, so the two do not meet in practice.
     private const int OtherNode = 4242;
 
@@ -299,7 +369,7 @@ public class recovery_hand_off_release
 /// <summary>
 /// A stand-in for an interface that answers only the members a test sets up and throws for any other.
 /// </summary>
-public class Stub<T> : DispatchProxy where T : class
+internal class Stub<T> : DispatchProxy where T : class
 {
     public readonly Dictionary<string, Func<object?[]?, object?>> Members = new();
 

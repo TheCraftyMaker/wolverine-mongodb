@@ -222,19 +222,25 @@ public partial class MongoDbMessageStore
         // TryClaimIncomingAsync returns only the rows this node won. Each claim re-asserts Status == Incoming, so a row
         // rescheduled for retry since the page was read is left alone instead of running before its delay.
         var claimed = await TryClaimIncomingAsync(nodeNumber, envelopes);
+
+        // The inbox keys are read before the hand-off: a listener marks an envelope received, which can rewrite the
+        // destination that the key is made from, and then still throw.
+        var keys = claimed.ToDictionary<Envelope, Envelope, string>(x => x, InboxIdentity, ReferenceEqualityComparer.Instance);
+
         // A local queue takes a batch one envelope at a time and can throw part way through it, so a batch call cannot
         // tell which envelopes it took. The envelope a single call threw on counts as not taken and is released with the rest.
         await RecoveryHandOff.HandOverAsync(claimed, envelope => circuit.EnqueueDirectlyAsync([envelope]),
-            failedMayBeTaken: false, rest => releaseClaimedIncomingAsync(nodeNumber, rest), logger, listener, token);
+            failedMayBeTaken: false, rest => releaseClaimedIncomingAsync(nodeNumber, rest.Select(x => keys[x])), logger,
+            listener, token);
     }
 
     /// <summary>
     /// Gives rows this node claimed for recovery back to any node. A row that another node owns by now is left alone.
     /// </summary>
-    private Task releaseClaimedIncomingAsync(int nodeNumber, IReadOnlyList<Envelope> envelopes)
+    private Task releaseClaimedIncomingAsync(int nodeNumber, IEnumerable<string> inboxIds)
         => Incoming.UpdateManyAsync(
             Builders<IncomingMessage>.Filter.And(
-                Builders<IncomingMessage>.Filter.In(x => x.Id, envelopes.Select(InboxIdentity)),
+                Builders<IncomingMessage>.Filter.In(x => x.Id, inboxIds),
                 Builders<IncomingMessage>.Filter.Eq(x => x.OwnerId, nodeNumber)),
             Builders<IncomingMessage>.Update.Set(x => x.OwnerId, MongoConstants.AnyNode));
 
@@ -419,15 +425,15 @@ public partial class MongoDbMessageStore
         }
 
         // CAS claim: only flip envelopes still globally owned. A competing node that
-        // claimed one of these ids between our load and this write keeps it.
+        // claimed one of these ids between our load and this write keeps it. The claim and the re-read take no token: a
+        // stop that cancels the reply after the server applied the claim would leave the rows owned and never released.
         var nodeNumber = runtime.DurabilitySettings.AssignedNodeNumber;
         var ids = good.Select(e => e.Id).ToList();
         var claim = await Outgoing.UpdateManyAsync(
             Builders<OutgoingMessage>.Filter.And(
                 Builders<OutgoingMessage>.Filter.In(x => x.Id, ids),
                 Builders<OutgoingMessage>.Filter.Eq(x => x.OwnerId, MongoConstants.AnyNode)),
-            Builders<OutgoingMessage>.Update.Set(x => x.OwnerId, nodeNumber),
-            cancellationToken: token);
+            Builders<OutgoingMessage>.Update.Set(x => x.OwnerId, nodeNumber));
 
         // Every matched document changes owner, so the modified count is the number this node won. All or none
         // needs no re-read; only a partial win has to ask which ids are now this node's.
@@ -442,8 +448,7 @@ public partial class MongoDbMessageStore
             var claimedIds = (await Outgoing.Distinct(x => x.Id,
                     Builders<OutgoingMessage>.Filter.And(
                         Builders<OutgoingMessage>.Filter.In(x => x.Id, ids),
-                        Builders<OutgoingMessage>.Filter.Eq(x => x.OwnerId, nodeNumber)),
-                    cancellationToken: token).ToListAsync(token))
+                        Builders<OutgoingMessage>.Filter.Eq(x => x.OwnerId, nodeNumber))).ToListAsync())
                 .ToHashSet();
             won = good.Where(e => claimedIds.Contains(e.Id)).ToArray();
         }
