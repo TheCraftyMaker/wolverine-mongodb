@@ -207,7 +207,7 @@ public class recovery_hand_off_release
         errors.ShouldBeEmpty();
     }
 
-    // Stands for another live node. The store's own number is a random hash, so the two do not meet in practice.
+    // The number of another live node. The store's own number is a random hash, so the two do not meet in practice.
     private const int OtherNode = 4242;
 
     private static async Task<List<Guid>> storeIncomingAsync(MongoDbMessageStore store, Uri listener, int count)

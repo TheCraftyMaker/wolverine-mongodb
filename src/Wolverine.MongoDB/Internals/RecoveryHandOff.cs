@@ -52,8 +52,8 @@ internal static class RecoveryHandOff
         }
         catch (Exception e)
         {
-            // Not rethrown, so that the hand-off failure still reaches the caller. A shutdown logs no error, because the
-            // runtime then releases every row this node owns.
+            // The release failure is logged, not rethrown, so the caller still gets the hand-off failure. On shutdown it is
+            // only a warning, because the runtime then releases every row this node owns.
             logger.Log(token.IsCancellationRequested ? LogLevel.Warning : LogLevel.Error, e,
                 "Error trying to release {Count} recovered messages for {Unit} back to any node", rest.Count, unit);
         }
