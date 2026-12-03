@@ -118,6 +118,139 @@ public class recovery_hand_off_release
         errors.ShouldNotBeEmpty();
     }
 
+    [Fact]
+    public async Task the_inbox_release_leaves_a_row_that_another_node_owns_by_now()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _fixture.ClearAll();
+        var store = _fixture.BuildMessageStore();
+        var listener = new Uri("local://taken-elsewhere");
+        var ids = await storeIncomingAsync(store, listener, 3);
+
+        // The listener refuses the first envelope. Before it does, another node takes one of the rows this pass claimed.
+        var stolen = Guid.Empty;
+        var (circuit, circuitStub) = Stub<IListenerCircuit>.Create();
+        circuitStub.Members["get_Status"] = _ => ListeningStatus.Accepting;
+        circuitStub.Members["EnqueueDirectlyAsync"] = args =>
+        {
+            var offered = ((IEnumerable<Envelope>)args![0]!).Single().Id;
+            stolen = ids.First(x => x != offered);
+            store.Incoming.UpdateOne(Builders<IncomingMessage>.Filter.Eq(x => x.EnvelopeId, stolen),
+                Builders<IncomingMessage>.Update.Set(x => x.OwnerId, OtherNode), cancellationToken: ct);
+            return Task.FromException(new InvalidOperationException("the listener was torn down"));
+        };
+
+        var (endpoints, endpointsStub) = Stub<IEndpointCollection>.Create();
+        endpointsStub.Members["FindListenerCircuit"] = _ => circuit;
+        var errors = new ConcurrentQueue<string>();
+
+        await store.RecoverOrphanedIncomingAsync(runtimeFor(endpoints, new DurabilitySettings(), errors), CancellationToken.None);
+
+        var owners = await incomingOwners(store, ids);
+        owners[stolen].ShouldBe(OtherNode);
+        owners.Where(x => x.Key != stolen).ShouldAllBe(x => x.Value == MongoConstants.AnyNode);
+        errors.ShouldHaveSingleItem().ShouldContain(listener.ToString());
+    }
+
+    [Fact]
+    public async Task the_outbox_release_leaves_a_row_that_another_node_owns_by_now()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _fixture.ClearAll();
+        var store = _fixture.BuildMessageStore();
+        var destination = new Uri("local://sent-elsewhere");
+        var ids = new List<Guid>();
+        for (var i = 0; i < 3; i++)
+        {
+            var envelope = ObjectMother.Envelope();
+            envelope.Destination = destination;
+            envelope.DeliverBy = DateTimeOffset.UtcNow.AddMinutes(5);
+            await store.Outbox.StoreOutgoingAsync(envelope, MongoConstants.AnyNode);
+            ids.Add(envelope.Id);
+        }
+
+        // The sender throws on the first envelope. Before it does, another node takes one of the other rows.
+        var offered = Guid.Empty;
+        var stolen = Guid.Empty;
+        var (sender, senderStub) = Stub<ISendingAgent>.Create();
+        senderStub.Members["get_Latched"] = _ => false;
+        senderStub.Members["get_Destination"] = _ => destination;
+        senderStub.Members["EnqueueOutgoingAsync"] = args =>
+        {
+            offered = ((Envelope)args![0]!).Id;
+            stolen = ids.First(x => x != offered);
+            store.Outgoing.UpdateOne(Builders<OutgoingMessage>.Filter.Eq(x => x.Id, stolen),
+                Builders<OutgoingMessage>.Update.Set(x => x.OwnerId, OtherNode), cancellationToken: ct);
+            return ValueTask.FromException(new InvalidOperationException("the sender was torn down"));
+        };
+
+        var (endpoints, endpointsStub) = Stub<IEndpointCollection>.Create();
+        endpointsStub.Members["GetOrBuildSendingAgent"] = _ => sender;
+        var settings = new DurabilitySettings();
+        var errors = new ConcurrentQueue<string>();
+
+        await store.RecoverOrphanedOutgoingAsync(runtimeFor(endpoints, settings, errors), CancellationToken.None);
+
+        var owners = await outgoingOwners(store, ids);
+        owners[offered].ShouldBe(settings.AssignedNodeNumber, "the sender may hold this one, so releasing it could send it twice");
+        owners[stolen].ShouldBe(OtherNode);
+        owners.Where(x => x.Key != offered && x.Key != stolen).ShouldAllBe(x => x.Value == MongoConstants.AnyNode);
+        errors.ShouldHaveSingleItem().ShouldContain(destination.ToString());
+    }
+
+    [Fact]
+    public async Task a_stop_during_the_inbox_hand_off_releases_the_rest_and_logs_no_error()
+    {
+        await _fixture.ClearAll();
+        var store = _fixture.BuildMessageStore();
+        var listener = new Uri("local://stopping");
+        var ids = await storeIncomingAsync(store, listener, 3);
+
+        // The host stops while the listener takes the first envelope.
+        using var stopping = new CancellationTokenSource();
+        var accepted = new List<Guid>();
+        var (circuit, circuitStub) = Stub<IListenerCircuit>.Create();
+        circuitStub.Members["get_Status"] = _ => ListeningStatus.Accepting;
+        circuitStub.Members["EnqueueDirectlyAsync"] = args =>
+        {
+            accepted.AddRange(((IEnumerable<Envelope>)args![0]!).Select(x => x.Id));
+            stopping.Cancel();
+            return Task.CompletedTask;
+        };
+
+        var (endpoints, endpointsStub) = Stub<IEndpointCollection>.Create();
+        endpointsStub.Members["FindListenerCircuit"] = _ => circuit;
+        var settings = new DurabilitySettings();
+        var errors = new ConcurrentQueue<string>();
+
+        await store.RecoverOrphanedIncomingAsync(runtimeFor(endpoints, settings, errors), stopping.Token);
+
+        accepted.Count.ShouldBe(1);
+        var owners = await incomingOwners(store, ids);
+        owners[accepted[0]].ShouldBe(settings.AssignedNodeNumber);
+        owners.Where(x => x.Key != accepted[0]).ShouldAllBe(x => x.Value == MongoConstants.AnyNode);
+        errors.ShouldBeEmpty();
+    }
+
+    // Stands for another live node. The store's own number is a random hash, so the two do not meet in practice.
+    private const int OtherNode = 4242;
+
+    private static async Task<List<Guid>> storeIncomingAsync(MongoDbMessageStore store, Uri listener, int count)
+    {
+        var ids = new List<Guid>();
+        for (var i = 0; i < count; i++)
+        {
+            var envelope = ObjectMother.Envelope();
+            envelope.Destination = listener;
+            envelope.Status = EnvelopeStatus.Incoming;
+            envelope.OwnerId = MongoConstants.AnyNode;
+            await store.Inbox.StoreIncomingAsync(envelope);
+            ids.Add(envelope.Id);
+        }
+
+        return ids;
+    }
+
     private static async Task<Dictionary<Guid, int>> incomingOwners(MongoDbMessageStore store, List<Guid> ids)
         => (await store.Incoming.Find(Builders<IncomingMessage>.Filter.In(x => x.EnvelopeId, ids))
             .ToListAsync(TestContext.Current.CancellationToken)).ToDictionary(x => x.EnvelopeId, x => x.OwnerId);
