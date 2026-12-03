@@ -1,0 +1,156 @@
+using System.Collections.Concurrent;
+using System.Reflection;
+using Microsoft.Extensions.Logging;
+using MongoDB.Driver;
+using Shouldly;
+using Wolverine.ComplianceTests;
+using Wolverine.Configuration;
+using Wolverine.MongoDB.Internals;
+using Wolverine.Runtime;
+using Wolverine.Transports;
+using Wolverine.Transports.Sending;
+
+namespace Wolverine.MongoDB.Tests;
+
+/// <summary>
+/// Orphan recovery claims rows for this node before it hands them to a listener or a sender. When the hand-off fails,
+/// the rows the listener or sender never took must go back to any node, because no recovery path releases a row that a
+/// live node owns. A row the listener or sender did take must stay owned, or another node would process it again.
+/// </summary>
+[Collection("mongodb")]
+public class recovery_hand_off_release
+{
+    private readonly AppFixture _fixture;
+    public recovery_hand_off_release(AppFixture fixture) => _fixture = fixture;
+
+    [Fact]
+    public async Task rows_claimed_for_a_listener_that_refuses_them_are_released_again()
+    {
+        await _fixture.ClearAll();
+        var store = _fixture.BuildMessageStore();
+        var listener = new Uri("local://refused");
+        var ids = new List<Guid>();
+        for (var i = 0; i < 3; i++)
+        {
+            var envelope = ObjectMother.Envelope();
+            envelope.Destination = listener;
+            envelope.Status = EnvelopeStatus.Incoming;
+            envelope.OwnerId = MongoConstants.AnyNode;
+            await store.Inbox.StoreIncomingAsync(envelope);
+            ids.Add(envelope.Id);
+        }
+
+        // The listener takes the first envelope it is offered and throws on the second, as a local queue does when it
+        // stops part way through a batch.
+        var accepted = new List<Guid>();
+        var (circuit, circuitStub) = Stub<IListenerCircuit>.Create();
+        circuitStub.Members["get_Status"] = _ => ListeningStatus.Accepting;
+        circuitStub.Members["EnqueueDirectlyAsync"] = args =>
+        {
+            foreach (var envelope in (IEnumerable<Envelope>)args![0]!)
+            {
+                if (accepted.Count == 1) return Task.FromException(new InvalidOperationException("the listener was torn down"));
+                accepted.Add(envelope.Id);
+            }
+
+            return Task.CompletedTask;
+        };
+
+        var (endpoints, endpointsStub) = Stub<IEndpointCollection>.Create();
+        endpointsStub.Members["FindListenerCircuit"] = _ => circuit;
+        var settings = new DurabilitySettings();
+        var errors = new ConcurrentQueue<string>();
+
+        await store.RecoverOrphanedIncomingAsync(runtimeFor(endpoints, settings, errors), CancellationToken.None);
+
+        accepted.Count.ShouldBe(1);
+        var owners = await incomingOwners(store, ids);
+        owners[accepted[0]].ShouldBe(settings.AssignedNodeNumber, "the listener took this one, so releasing it would run it twice");
+        owners.Where(x => x.Key != accepted[0]).ShouldAllBe(x => x.Value == MongoConstants.AnyNode);
+        errors.ShouldNotBeEmpty();
+    }
+
+    [Fact]
+    public async Task rows_claimed_for_a_sender_that_fails_are_released_after_the_failing_envelope()
+    {
+        await _fixture.ClearAll();
+        var store = _fixture.BuildMessageStore();
+        var destination = new Uri("local://unsendable");
+        var ids = new List<Guid>();
+        for (var i = 0; i < 3; i++)
+        {
+            var envelope = ObjectMother.Envelope();
+            envelope.Destination = destination;
+            envelope.DeliverBy = DateTimeOffset.UtcNow.AddMinutes(5);
+            await store.Outbox.StoreOutgoingAsync(envelope, MongoConstants.AnyNode);
+            ids.Add(envelope.Id);
+        }
+
+        // The sender takes the first envelope and throws on the second. It may already hold the second one, so only
+        // the envelopes it was never offered may go back to any node.
+        var offered = new List<Guid>();
+        var (sender, senderStub) = Stub<ISendingAgent>.Create();
+        senderStub.Members["get_Latched"] = _ => false;
+        senderStub.Members["get_Destination"] = _ => destination;
+        senderStub.Members["EnqueueOutgoingAsync"] = args =>
+        {
+            offered.Add(((Envelope)args![0]!).Id);
+            return offered.Count == 2
+                ? ValueTask.FromException(new InvalidOperationException("the sender was torn down"))
+                : ValueTask.CompletedTask;
+        };
+
+        var (endpoints, endpointsStub) = Stub<IEndpointCollection>.Create();
+        endpointsStub.Members["GetOrBuildSendingAgent"] = _ => sender;
+        var settings = new DurabilitySettings();
+        var errors = new ConcurrentQueue<string>();
+
+        await store.RecoverOrphanedOutgoingAsync(runtimeFor(endpoints, settings, errors), CancellationToken.None);
+
+        offered.Count.ShouldBe(2);
+        var owners = await outgoingOwners(store, ids);
+        foreach (var id in offered)
+        {
+            owners[id].ShouldBe(settings.AssignedNodeNumber, "the sender may hold this one, so releasing it could send it twice");
+        }
+
+        owners.Where(x => !offered.Contains(x.Key)).ShouldAllBe(x => x.Value == MongoConstants.AnyNode);
+        errors.ShouldNotBeEmpty();
+    }
+
+    private static async Task<Dictionary<Guid, int>> incomingOwners(MongoDbMessageStore store, List<Guid> ids)
+        => (await store.Incoming.Find(Builders<IncomingMessage>.Filter.In(x => x.EnvelopeId, ids))
+            .ToListAsync(TestContext.Current.CancellationToken)).ToDictionary(x => x.EnvelopeId, x => x.OwnerId);
+
+    private static async Task<Dictionary<Guid, int>> outgoingOwners(MongoDbMessageStore store, List<Guid> ids)
+        => (await store.Outgoing.Find(Builders<OutgoingMessage>.Filter.In(x => x.Id, ids))
+            .ToListAsync(TestContext.Current.CancellationToken)).ToDictionary(x => x.Id, x => x.OwnerId);
+
+    private static IWolverineRuntime runtimeFor(IEndpointCollection endpoints, DurabilitySettings settings,
+        ConcurrentQueue<string> errors)
+    {
+        var (runtime, runtimeStub) = Stub<IWolverineRuntime>.Create();
+        runtimeStub.Members["get_Endpoints"] = _ => endpoints;
+        runtimeStub.Members["get_DurabilitySettings"] = _ => settings;
+        var loggerFactory = LoggerFactory.Create(x => x.AddProvider(new ErrorCapture(errors, typeof(MongoDbMessageStore).Namespace!)));
+        runtimeStub.Members["get_LoggerFactory"] = _ => loggerFactory;
+        return runtime;
+    }
+}
+
+/// <summary>
+/// A stand-in for an interface that answers only the members a test sets up and throws for any other.
+/// </summary>
+public class Stub<T> : DispatchProxy where T : class
+{
+    public readonly Dictionary<string, Func<object?[]?, object?>> Members = new();
+
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+        => Members.TryGetValue(method!.Name, out var member) ? member(args) : throw new NotSupportedException(method.Name);
+
+    public static (T Proxy, Stub<T> Stub) Create()
+    {
+        var proxy = Create<T, Stub<T>>();
+        return (proxy, (Stub<T>)(object)proxy);
+    }
+}
