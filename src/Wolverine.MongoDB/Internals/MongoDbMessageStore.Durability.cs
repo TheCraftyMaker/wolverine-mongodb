@@ -298,9 +298,10 @@ public partial class MongoDbMessageStore
     ///    store, so the lookup failed or read the wrong store. The sweep releases nothing. A missing
     ///    <paramref name="mainStoreNodes"/> releases nothing either, and a failed lookup throws before any
     ///    release.
-    ///  - A sweep that cannot judge liveness keeps the previous dead set, the same as a sweep that throws.
-    ///    The next confirmation still intersects two judged observations, and each of them read the owned
-    ///    set before the live set, so (3) and (4) apply to both.
+    ///  - A sweep that cannot judge liveness keeps the previous dead set, as a sweep that throws does. A later
+    ///    sweep can then confirm a number seen dead on two judged sweeps that are not consecutive. That stays
+    ///    sound: each of those sweeps read the owned set before the live set (3), and a number that was dead
+    ///    once never registers again (4).
     /// </summary>
     /// <param name="token">Cancels the sweep.</param>
     /// <param name="mainStoreNodes">
