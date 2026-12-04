@@ -164,4 +164,47 @@ public class ancillary_orphan_sweep
         (await IncomingOwnerOf(ancillary, incoming.Id)).ShouldBe(newcomer);
         (await OutgoingOwnerOf(ancillary, outgoing.Id)).ShouldBe(newcomer);
     }
+
+    [Fact]
+    public async Task ancillary_sweep_reads_the_owned_rows_before_the_live_nodes()
+    {
+        var (_, ancillary) = await BuildStores();
+        const int liveNumber = 1;
+        const int lateOwner = 777;
+        var liveRow = await StoreOutgoingOwnedBy(ancillary, liveNumber);
+        Envelope? lateRow = null;
+
+        // The first lookup writes a row for an owner the Main store does not know. A sweep that read the owned rows
+        // after the live nodes would see that owner on the first sweep already and release it on the second.
+        var (nodes, stub) = Stub<INodeAgentPersistence>.Create();
+        stub.Members[nameof(INodeAgentPersistence.LoadAllNodesAsync)] = _ => lookUpLiveNodes();
+
+        async Task<IReadOnlyList<WolverineNode>> lookUpLiveNodes()
+        {
+            lateRow ??= await StoreOutgoingOwnedBy(ancillary, lateOwner);
+            return [new WolverineNode { AssignedNodeNumber = liveNumber }];
+        }
+
+        (await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes)).ShouldBe(0);
+        (await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes)).ShouldBe(0, "first observation only");
+        (await OutgoingOwnerOf(ancillary, lateRow!.Id)).ShouldBe(lateOwner);
+
+        (await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes)).ShouldBe(1);
+        (await OutgoingOwnerOf(ancillary, lateRow.Id)).ShouldBe(MongoConstants.AnyNode);
+        (await OutgoingOwnerOf(ancillary, liveRow.Id)).ShouldBe(liveNumber);
+    }
+
+    [Fact]
+    public async Task a_sweep_with_no_owned_rows_does_not_look_up_the_main_store()
+    {
+        var (_, ancillary) = await BuildStores();
+        var unowned = ObjectMother.Envelope();
+        unowned.Destination = new Uri("local://unowned");
+        await ancillary.Outbox.StoreOutgoingAsync(unowned, MongoConstants.AnyNode);
+
+        // The stub answers no member, so a lookup would throw.
+        var (nodes, _) = Stub<INodeAgentPersistence>.Create();
+
+        (await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes)).ShouldBe(0);
+    }
 }

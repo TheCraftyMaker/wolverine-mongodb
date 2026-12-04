@@ -320,6 +320,14 @@ public partial class MongoDbMessageStore
             .Distinct(x => x.OwnerId, FilterDefinition<OutgoingMessage>.Empty, cancellationToken: token)
             .ToListAsync(token));
 
+        // With no row owned, no owner can be dead, so the sweep does not read the live set at all.
+        owned.Remove(MongoConstants.AnyNode);
+        if (owned.Count == 0)
+        {
+            _previousDeadOwners = [];
+            return 0;
+        }
+
         var live = await liveNodeNumbersAsync(mainStoreNodes, token);
 
         var deadNow = DeadOwners(owned, live, Role);
