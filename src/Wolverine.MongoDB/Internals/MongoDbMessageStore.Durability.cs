@@ -292,16 +292,14 @@ public partial class MongoDbMessageStore
     /// reads the live numbers from <paramref name="mainStoreNodes"/>, and facts 1-4 hold with "node
     /// document" meaning the document in the Main store, on these conditions:
     ///  - The live numbers are read on every sweep, after the owned set, never from a cache. A list taken
-    ///    before the owned read can miss a node that registered and claimed rows after it was taken. That
-    ///    breaks fact 3, and the rows of that live node would be released.
+    ///    before the owned read can miss a node that registered and claimed rows after it was taken, even one
+    ///    numbered below the highest number in the list, because a node takes its number before it writes its
+    ///    document. That breaks fact 3.
     ///  - An empty list is not evidence: the node running this sweep is itself registered in the Main
-    ///    store, so the lookup failed or read the wrong store. The sweep releases nothing. A missing
-    ///    <paramref name="mainStoreNodes"/> releases nothing either, and a failed lookup throws before any
-    ///    release.
-    ///  - A sweep that cannot judge liveness keeps the previous dead set, as a sweep that throws does. A later
-    ///    sweep can then confirm a number seen dead on two judged sweeps that are not consecutive. That stays
-    ///    sound: each of those sweeps read the owned set before the live set (3), and a number that was dead
-    ///    once never registers again (4).
+    ///    store, so the lookup failed or read the wrong store. The sweep releases nothing.
+    ///  - A sweep that cannot judge liveness keeps the previous dead set, as a sweep that throws does, so a
+    ///    number can be confirmed on two judged sweeps with such a sweep between them. Facts 3 and 4 hold for
+    ///    each of the two judged sweeps, as they do when a sweep in between throws.
     /// </summary>
     /// <param name="token">Cancels the sweep.</param>
     /// <param name="mainStoreNodes">
@@ -378,7 +376,7 @@ public partial class MongoDbMessageStore
     /// <summary>
     /// The owners that hold rows but are not live, or <c>null</c> when <paramref name="live"/> cannot judge them:
     /// a store that is not Main got an empty list from the Main store, which is no evidence that any owner is dead.
-    /// The Main store reads its own node collection, so an empty list there means that no node is registered.
+    /// The Main store judges against its own node collection, whatever that holds.
     /// </summary>
     internal static HashSet<int>? DeadOwners(IEnumerable<int> owned, IReadOnlySet<int> live, MessageStoreRole role)
     {
@@ -387,8 +385,7 @@ public partial class MongoDbMessageStore
             return null;
         }
 
-        // AnyNode (0) is by definition not "owned".
-        return owned.Where(n => n != MongoConstants.AnyNode && !live.Contains(n)).ToHashSet();
+        return owned.Where(n => !live.Contains(n)).ToHashSet();
     }
 
     /// <summary>

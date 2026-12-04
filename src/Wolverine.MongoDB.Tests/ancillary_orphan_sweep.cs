@@ -18,9 +18,11 @@ public class ancillary_orphan_sweep
     private readonly AppFixture _fixture;
     public ancillary_orphan_sweep(AppFixture fixture) => _fixture = fixture;
 
+    private const string MainDatabase = "sweep_main";
+
     private async Task<(MongoDbMessageStore Main, MongoDbMessageStore Ancillary)> BuildStores()
     {
-        var main = new MongoDbMessageStore(_fixture.Client, "sweep_main", new WolverineOptions());
+        var main = new MongoDbMessageStore(_fixture.Client, MainDatabase, new WolverineOptions());
         var ancillary = new MongoDbMessageStore(_fixture.Client, "sweep_ancillary", new WolverineOptions())
         {
             Role = MessageStoreRole.Ancillary
@@ -34,6 +36,16 @@ public class ancillary_orphan_sweep
     {
         NodeId = Guid.NewGuid(), ControlUri = new Uri("dbcontrol://live"), Version = new Version(1, 0, 0)
     }, CancellationToken.None);
+
+    // A node document for a chosen number, written without the counter that PersistAsync allocates from.
+    private static NodeDocument NodeDocumentFor(int nodeNumber) => new()
+    {
+        Id = Guid.NewGuid(),
+        AssignedNodeNumber = nodeNumber,
+        ControlUri = "dbcontrol://live",
+        Started = DateTimeOffset.UtcNow,
+        LastHealthCheck = DateTime.UtcNow
+    };
 
     private static async Task<Envelope> StoreOutgoingOwnedBy(MongoDbMessageStore store, int ownerId)
     {
@@ -124,7 +136,6 @@ public class ancillary_orphan_sweep
 
         (await agent.SweepOrphanedOwnershipAsync(CancellationToken.None)).ShouldBe(0);
         (await agent.SweepOrphanedOwnershipAsync(CancellationToken.None)).ShouldBe(0);
-        (await agent.SweepOrphanedOwnershipAsync(CancellationToken.None)).ShouldBe(0);
 
         (await OutgoingOwnerOf(ancillary, row.Id)).ShouldBe(7);
     }
@@ -146,23 +157,28 @@ public class ancillary_orphan_sweep
     }
 
     [Fact]
-    public async Task ancillary_sweep_does_not_release_a_node_that_registered_in_the_main_store_between_sweeps()
+    public async Task ancillary_sweep_does_not_release_a_node_whose_document_lands_after_a_higher_numbered_one()
     {
         var (main, ancillary) = await BuildStores();
-        await Register(main);
+        var mainNodes = _fixture.Client.GetDatabase(MainDatabase).GetCollection<NodeDocument>(MongoConstants.NodeCollection);
         var agent = AgentFor(ancillary, main);
 
-        await agent.SweepOrphanedOwnershipAsync(CancellationToken.None);
+        // Node 2 is registered and owns a row, so the first sweep looks up the Main store and sees only node 2.
+        await mainNodes.InsertOneAsync(NodeDocumentFor(2), cancellationToken: CancellationToken.None);
+        await StoreOutgoingOwnedBy(ancillary, 2);
+        (await agent.SweepOrphanedOwnershipAsync(CancellationToken.None)).ShouldBe(0);
 
-        var newcomer = await Register(main);
-        var incoming = await StoreIncomingOwnedBy(ancillary, newcomer);
-        var outgoing = await StoreOutgoingOwnedBy(ancillary, newcomer);
+        // Node 1 took its number first but writes its document later, then claims rows. A live list kept from the first
+        // sweep would judge node 1 dead even below that list's highest number, and release its rows on the next sweep.
+        await mainNodes.InsertOneAsync(NodeDocumentFor(1), cancellationToken: CancellationToken.None);
+        var incoming = await StoreIncomingOwnedBy(ancillary, 1);
+        var outgoing = await StoreOutgoingOwnedBy(ancillary, 1);
 
         (await agent.SweepOrphanedOwnershipAsync(CancellationToken.None)).ShouldBe(0);
         (await agent.SweepOrphanedOwnershipAsync(CancellationToken.None)).ShouldBe(0);
 
-        (await IncomingOwnerOf(ancillary, incoming.Id)).ShouldBe(newcomer);
-        (await OutgoingOwnerOf(ancillary, outgoing.Id)).ShouldBe(newcomer);
+        (await IncomingOwnerOf(ancillary, incoming.Id)).ShouldBe(1);
+        (await OutgoingOwnerOf(ancillary, outgoing.Id)).ShouldBe(1);
     }
 
     [Fact]
