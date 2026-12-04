@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using MongoDB.Driver;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using MongoDB.Driver.Core.Events;
 using Shouldly;
 using Wolverine.ComplianceTests;
@@ -126,7 +127,9 @@ public class incoming_claim
     {
         await _fixture.ClearAll();
         const string queue = "claimrace";
+        var errors = new ConcurrentQueue<string>();
         using var host = await Host.CreateDefaultBuilder()
+            .ConfigureLogging(logging => logging.AddProvider(new ErrorCapture(errors, typeof(MongoDbMessageStore).Namespace!)))
             .UseWolverine(opts =>
             {
                 opts.Durability.Mode = DurabilityMode.Solo;
@@ -161,6 +164,9 @@ public class incoming_claim
             .SingleAsync(TestContext.Current.CancellationToken);
         doc.Status.ShouldBe(EnvelopeStatus.Scheduled);
         doc.OwnerId.ShouldBe(MongoConstants.AnyNode);
+
+        // A unit that throws is logged, not rethrown, so the assertions above cannot show on their own that the pass finished.
+        errors.ShouldBeEmpty();
     }
 
     private static Envelope copy(Envelope source)

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using Wolverine.Persistence.Durability;
@@ -195,29 +196,34 @@ public partial class MongoDbMessageStore
 
         var listeners = await Incoming.Distinct(x => x.ReceivedAt, filter, cancellationToken: token).ToListAsync(token);
 
-        foreach (var listenerStr in listeners)
+        var logger = runtime.LoggerFactory.CreateLogger<MongoDbMessageStore>();
+        await RecoveryIsolation.RunEachAsync(listeners.OfType<string>(),
+            (listener, _) => recoverIncomingForListenerAsync(runtime, listener),
+            (e, listener) => logger.LogError(e, "Error trying to recover messages from the inbox for listener {Listener}",
+                listener),
+            token);
+    }
+
+    /// <summary>
+    /// One listener's share of <see cref="RecoverOrphanedIncomingAsync"/>.
+    /// </summary>
+    private async Task recoverIncomingForListenerAsync(IWolverineRuntime runtime, string listenerStr)
+    {
+        var listener = new Uri(listenerStr);
+        var circuit = runtime.Endpoints.FindListenerCircuit(listener);
+        if (circuit is null || circuit.Status != ListeningStatus.Accepting)
         {
-            if (listenerStr is null)
-            {
-                continue;
-            }
+            return;
+        }
 
-            var listener = new Uri(listenerStr);
-            var circuit = runtime.Endpoints.FindListenerCircuit(listener);
-            if (circuit is null || circuit.Status != ListeningStatus.Accepting)
-            {
-                continue;
-            }
-
-            var nodeNumber = runtime.DurabilitySettings.AssignedNodeNumber;
-            var envelopes = await LoadPageOfGloballyOwnedIncomingAsync(listener, runtime.DurabilitySettings.RecoveryBatchSize);
-            // TryClaimIncomingAsync returns only the rows this node won. Each claim re-asserts Status == Incoming, so a row
-            // rescheduled for retry since the page was read is left alone instead of running before its delay.
-            var claimed = await TryClaimIncomingAsync(nodeNumber, envelopes);
-            if (claimed.Count > 0)
-            {
-                await circuit.EnqueueDirectlyAsync(claimed);
-            }
+        var nodeNumber = runtime.DurabilitySettings.AssignedNodeNumber;
+        var envelopes = await LoadPageOfGloballyOwnedIncomingAsync(listener, runtime.DurabilitySettings.RecoveryBatchSize);
+        // TryClaimIncomingAsync returns only the rows this node won. Each claim re-asserts Status == Incoming, so a row
+        // rescheduled for retry since the page was read is left alone instead of running before its delay.
+        var claimed = await TryClaimIncomingAsync(nodeNumber, envelopes);
+        if (claimed.Count > 0)
+        {
+            await circuit.EnqueueDirectlyAsync(claimed);
         }
     }
 
@@ -367,67 +373,73 @@ public partial class MongoDbMessageStore
 
         var destinations = await Outgoing.Distinct(x => x.Destination, filter, cancellationToken: token).ToListAsync(token);
 
-        foreach (var destinationStr in destinations)
+        var logger = runtime.LoggerFactory.CreateLogger<MongoDbMessageStore>();
+        await RecoveryIsolation.RunEachAsync(destinations.OfType<string>(),
+            (destination, t) => recoverOutgoingForDestinationAsync(runtime, destination, t),
+            (e, destination) => logger.LogError(e, "Error trying to recover outbox messages for destination {Destination}",
+                destination),
+            token);
+    }
+
+    /// <summary>
+    /// One destination's share of <see cref="RecoverOrphanedOutgoingAsync"/>.
+    /// </summary>
+    private async Task recoverOutgoingForDestinationAsync(IWolverineRuntime runtime, string destinationStr,
+        CancellationToken token)
+    {
+        var sendingAgent = runtime.Endpoints.GetOrBuildSendingAgent(new Uri(destinationStr));
+        if (sendingAgent.Latched)
         {
-            if (destinationStr is null)
-            {
-                continue;
-            }
+            return;
+        }
 
-            var sendingAgent = runtime.Endpoints.GetOrBuildSendingAgent(new Uri(destinationStr));
-            if (sendingAgent.Latched)
-            {
-                continue;
-            }
+        var outgoing = await LoadOutgoingAsync(sendingAgent.Destination);
+        var expired = outgoing.Where(x => x.IsExpired()).ToArray();
+        var good = outgoing.Where(x => !x.IsExpired()).ToArray();
 
-            var outgoing = await LoadOutgoingAsync(sendingAgent.Destination);
-            var expired = outgoing.Where(x => x.IsExpired()).ToArray();
-            var good = outgoing.Where(x => !x.IsExpired()).ToArray();
+        if (expired.Length > 0)
+        {
+            await DeleteOutgoingAsync(expired);
+        }
 
-            if (expired.Length > 0)
-            {
-                await DeleteOutgoingAsync(expired);
-            }
+        if (good.Length == 0)
+        {
+            return;
+        }
 
-            if (good.Length == 0)
-            {
-                continue;
-            }
+        // CAS claim: only flip envelopes still globally owned. A competing node that
+        // claimed one of these ids between our load and this write keeps it.
+        var nodeNumber = runtime.DurabilitySettings.AssignedNodeNumber;
+        var ids = good.Select(e => e.Id).ToList();
+        var claim = await Outgoing.UpdateManyAsync(
+            Builders<OutgoingMessage>.Filter.And(
+                Builders<OutgoingMessage>.Filter.In(x => x.Id, ids),
+                Builders<OutgoingMessage>.Filter.Eq(x => x.OwnerId, MongoConstants.AnyNode)),
+            Builders<OutgoingMessage>.Update.Set(x => x.OwnerId, nodeNumber),
+            cancellationToken: token);
 
-            // CAS claim: only flip envelopes still globally owned. A competing node that
-            // claimed one of these ids between our load and this write keeps it.
-            var nodeNumber = runtime.DurabilitySettings.AssignedNodeNumber;
-            var ids = good.Select(e => e.Id).ToList();
-            var claim = await Outgoing.UpdateManyAsync(
-                Builders<OutgoingMessage>.Filter.And(
-                    Builders<OutgoingMessage>.Filter.In(x => x.Id, ids),
-                    Builders<OutgoingMessage>.Filter.Eq(x => x.OwnerId, MongoConstants.AnyNode)),
-                Builders<OutgoingMessage>.Update.Set(x => x.OwnerId, nodeNumber),
-                cancellationToken: token);
+        // Every matched document changes owner, so the modified count is the number this node won. All or none
+        // needs no re-read; only a partial win has to ask which ids are now this node's.
+        if (claim.ModifiedCount == 0)
+        {
+            return;
+        }
 
-            // Every matched document changes owner, so the modified count is the number this node won. All or none
-            // needs no re-read; only a partial win has to ask which ids are now this node's.
-            if (claim.ModifiedCount == 0)
-            {
-                continue;
-            }
+        var won = good;
+        if (claim.ModifiedCount < ids.Count)
+        {
+            var claimedIds = (await Outgoing.Distinct(x => x.Id,
+                    Builders<OutgoingMessage>.Filter.And(
+                        Builders<OutgoingMessage>.Filter.In(x => x.Id, ids),
+                        Builders<OutgoingMessage>.Filter.Eq(x => x.OwnerId, nodeNumber)),
+                    cancellationToken: token).ToListAsync(token))
+                .ToHashSet();
+            won = good.Where(e => claimedIds.Contains(e.Id)).ToArray();
+        }
 
-            var won = good;
-            if (claim.ModifiedCount < ids.Count)
-            {
-                var claimedIds = (await Outgoing.Distinct(x => x.Id,
-                        Builders<OutgoingMessage>.Filter.And(
-                            Builders<OutgoingMessage>.Filter.In(x => x.Id, ids),
-                            Builders<OutgoingMessage>.Filter.Eq(x => x.OwnerId, nodeNumber)),
-                        cancellationToken: token).ToListAsync(token))
-                    .ToHashSet();
-                won = good.Where(e => claimedIds.Contains(e.Id)).ToArray();
-            }
-
-            foreach (var envelope in won)
-            {
-                await sendingAgent.EnqueueOutgoingAsync(envelope);
-            }
+        foreach (var envelope in won)
+        {
+            await sendingAgent.EnqueueOutgoingAsync(envelope);
         }
     }
 }

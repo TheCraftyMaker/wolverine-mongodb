@@ -115,7 +115,7 @@ public class durability_agent_shutdown
         await _fixture.ClearAll();
         var errors = new ConcurrentQueue<string>();
         using var host = await Host.CreateDefaultBuilder()
-            .ConfigureLogging(logging => logging.AddProvider(new ErrorCapture(errors)))
+            .ConfigureLogging(logging => logging.AddProvider(new ErrorCapture(errors, typeof(MongoDbDurabilityAgent).FullName!)))
             .UseWolverine(opts =>
             {
                 opts.Durability.Mode = DurabilityMode.Solo;
@@ -134,24 +134,6 @@ public class durability_agent_shutdown
         // The cancellation reaches the loop that runs the tick, which then ends like the other durability loops.
         await Should.ThrowAsync<OperationCanceledException>(() => tick);
 
-        errors.Where(x => x.StartsWith(typeof(MongoDbDurabilityAgent).FullName!)).ShouldBeEmpty();
-    }
-
-    private sealed class ErrorCapture(ConcurrentQueue<string> errors) : ILoggerProvider
-    {
-        public ILogger CreateLogger(string categoryName) => new Logger(categoryName, errors);
-        public void Dispose() { }
-
-        private sealed class Logger(string category, ConcurrentQueue<string> errors) : ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-            public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Error;
-
-            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-                Func<TState, Exception?, string> formatter)
-            {
-                if (logLevel >= LogLevel.Error) errors.Enqueue($"{category}: {formatter(state, exception)}");
-            }
-        }
+        errors.ShouldBeEmpty();
     }
 }

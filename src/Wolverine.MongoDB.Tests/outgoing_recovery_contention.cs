@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.Driver.Core.Events;
@@ -23,10 +24,13 @@ public class outgoing_recovery_contention
     {
         await _fixture.ClearAll();
 
+        var errors = new ConcurrentQueue<string>();
         using var host = await Host.CreateDefaultBuilder()
+            .ConfigureLogging(logging => logging.AddProvider(new ErrorCapture(errors, typeof(MongoDbMessageStore).Namespace!)))
             .UseWolverine(opts =>
             {
                 opts.Durability.Mode = DurabilityMode.Solo;
+                opts.Durability.ScheduledJobFirstExecution = TimeSpan.FromHours(1);
                 opts.Services.AddSingleton<IMongoClient>(_fixture.Client);
                 opts.UseMongoDbPersistence(AppFixture.DatabaseName);
                 opts.PublishAllMessages().ToLocalQueue("contended-out").UseDurableInbox();
@@ -66,6 +70,9 @@ public class outgoing_recovery_contention
 
         var mineDoc = await outgoing.Find(Builders<OutgoingMessage>.Filter.Eq(x => x.Id, mine.Id)).SingleAsync(TestContext.Current.CancellationToken);
         mineDoc.OwnerId.ShouldBe(runtime.DurabilitySettings.AssignedNodeNumber);
+
+        // A unit that throws is logged, not rethrown, so the assertions above cannot show on their own that the pass finished.
+        errors.ShouldBeEmpty();
     }
 
     /// <summary>
@@ -79,10 +86,13 @@ public class outgoing_recovery_contention
     {
         await _fixture.ClearAll();
 
+        var errors = new ConcurrentQueue<string>();
         using var host = await Host.CreateDefaultBuilder()
+            .ConfigureLogging(logging => logging.AddProvider(new ErrorCapture(errors, typeof(MongoDbMessageStore).Namespace!)))
             .UseWolverine(opts =>
             {
                 opts.Durability.Mode = DurabilityMode.Solo;
+                opts.Durability.ScheduledJobFirstExecution = TimeSpan.FromHours(1);
                 opts.Services.AddSingleton<IMongoClient>(_fixture.Client);
                 opts.UseMongoDbPersistence(AppFixture.DatabaseName);
                 opts.PublishAllMessages().ToLocalQueue("claim-out").UseDurableInbox();
@@ -128,5 +138,8 @@ public class outgoing_recovery_contention
         var owners = await outgoing.Find(Builders<OutgoingMessage>.Filter.In(x => x.Id, ids))
             .Project(x => x.OwnerId).ToListAsync(TestContext.Current.CancellationToken);
         owners.ShouldAllBe(x => x == (competitorWinsEverything ? competitorNode : runtime.DurabilitySettings.AssignedNodeNumber));
+
+        // A unit that throws is logged, not rethrown, so the assertions above cannot show on their own that the pass finished.
+        errors.ShouldBeEmpty();
     }
 }
