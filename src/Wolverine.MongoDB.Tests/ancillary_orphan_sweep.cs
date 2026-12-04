@@ -160,6 +160,18 @@ public class ancillary_orphan_sweep
     }
 
     [Fact]
+    public async Task ancillary_sweep_releases_nothing_when_no_main_store_is_given()
+    {
+        var (_, ancillary) = await BuildStores();
+        var row = await StoreIncomingOwnedBy(ancillary, 7);
+
+        (await ancillary.ReleaseDeadNodeOwnershipAsync(Ct)).ShouldBe(0);
+        (await ancillary.ReleaseDeadNodeOwnershipAsync(Ct)).ShouldBe(0);
+
+        (await IncomingOwnerOf(ancillary, row.Id)).ShouldBe(7);
+    }
+
+    [Fact]
     public async Task ancillary_sweep_does_not_release_a_node_whose_document_lands_after_a_higher_numbered_one()
     {
         var (main, ancillary) = await BuildStores();
