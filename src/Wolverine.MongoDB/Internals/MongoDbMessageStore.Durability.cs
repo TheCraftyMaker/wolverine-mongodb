@@ -3,6 +3,7 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using Wolverine.Persistence.Durability;
 using Wolverine.Runtime;
+using Wolverine.Runtime.Agents;
 using Wolverine.Runtime.Serialization;
 using Wolverine.Runtime.WorkerQueues;
 using Wolverine.Transports;
@@ -285,8 +286,28 @@ public partial class MongoDbMessageStore
     /// Residual (out of scope, see FOLLOWUPS): if a *live* node's document is deleted by a reaper
     /// while it is still claiming, its work is released after two ticks — the same semantic the RDBMS
     /// single-statement release has; closing it requires an ownership fencing token.
+    ///
+    /// A store that is not Main (Ancillary) has no node documents of its own. Every node registers in the
+    /// Main store, and the OwnerId it writes here is the number the Main store allocated. So this store
+    /// reads the live numbers from <paramref name="mainStoreNodes"/>, and facts 1-4 hold with "node
+    /// document" meaning the document in the Main store, on these conditions:
+    ///  - The live numbers are read on every sweep, after the owned set, never from a cache. A list taken
+    ///    before the owned read can miss a node that registered and claimed rows after it was taken. That
+    ///    breaks fact 3, and the rows of that live node would be released.
+    ///  - An empty list is not evidence: the node running this sweep is itself registered in the Main
+    ///    store, so the lookup failed or read the wrong store. The sweep releases nothing. A missing
+    ///    <paramref name="mainStoreNodes"/> releases nothing either, and a failed lookup throws before any
+    ///    release.
+    ///  - A sweep that cannot judge liveness keeps the previous dead set, the same as a sweep that throws.
+    ///    The next confirmation still intersects two judged observations, and each of them read the owned
+    ///    set before the live set, so (3) and (4) apply to both.
     /// </summary>
-    internal async Task<int> ReleaseDeadNodeOwnershipAsync(CancellationToken token)
+    /// <param name="token">Cancels the sweep.</param>
+    /// <param name="mainStoreNodes">
+    /// The node persistence of the Main store. Read only when this store is not Main; the Main store reads its
+    /// own node collection.
+    /// </param>
+    internal async Task<int> ReleaseDeadNodeOwnershipAsync(CancellationToken token, INodeAgentPersistence? mainStoreNodes = null)
     {
         // OWNED FIRST, LIVE SECOND. This order is load-bearing (see fact 3 above): it makes the
         // liveness check strictly later than the evidence of ownership, so a node that is merely
@@ -299,21 +320,20 @@ public partial class MongoDbMessageStore
             .Distinct(x => x.OwnerId, FilterDefinition<OutgoingMessage>.Empty, cancellationToken: token)
             .ToListAsync(token));
 
-        var live = (await NodeDocs
-            .Find(FilterDefinition<NodeDocument>.Empty)
-            .Project(x => x.AssignedNodeNumber)
-            .ToListAsync(token)).ToHashSet();
+        var live = await liveNodeNumbersAsync(mainStoreNodes, token);
 
-        // AnyNode (0) is by definition not "owned".
-        live.Add(MongoConstants.AnyNode);
+        var deadNow = DeadOwners(owned, live, Role);
+        if (deadNow is null)
+        {
+            return 0;
+        }
 
-        var deadNow = owned.Where(n => !live.Contains(n)).ToHashSet();
         var confirmed = _previousDeadOwners is null
             ? []
             : deadNow.Intersect(_previousDeadOwners).ToList();
 
-        // Assigned on EVERY path, including the early return below: a tick that finds nothing dead
-        // must not leave a stale set behind for the next tick to confirm against.
+        // Assigned on every judged path, including the early return below: a tick that finds nothing
+        // dead must not leave a stale set behind for the next tick to confirm against.
         _previousDeadOwners = deadNow;
 
         if (confirmed.Count == 0)
@@ -324,6 +344,42 @@ public partial class MongoDbMessageStore
         var released = await releaseOwnedByAsync(MongoConstants.IncomingCollection, confirmed, token);
         released += await releaseOwnedByAsync(MongoConstants.OutgoingCollection, confirmed, token);
         return released;
+    }
+
+    private async Task<IReadOnlySet<int>> liveNodeNumbersAsync(INodeAgentPersistence? mainStoreNodes,
+        CancellationToken token)
+    {
+        if (Role == MessageStoreRole.Main)
+        {
+            return (await NodeDocs
+                .Find(FilterDefinition<NodeDocument>.Empty)
+                .Project(x => x.AssignedNodeNumber)
+                .ToListAsync(token)).ToHashSet();
+        }
+
+        if (mainStoreNodes is null)
+        {
+            return new HashSet<int>();
+        }
+
+        var nodes = await mainStoreNodes.LoadAllNodesAsync(token);
+        return nodes.Select(x => x.AssignedNodeNumber).ToHashSet();
+    }
+
+    /// <summary>
+    /// The owners that hold rows but are not live, or <c>null</c> when <paramref name="live"/> cannot judge them:
+    /// a store that is not Main got an empty list from the Main store, which is no evidence that any owner is dead.
+    /// The Main store reads its own node collection, so an empty list there means that no node is registered.
+    /// </summary>
+    internal static HashSet<int>? DeadOwners(IEnumerable<int> owned, IReadOnlySet<int> live, MessageStoreRole role)
+    {
+        if (role != MessageStoreRole.Main && live.Count == 0)
+        {
+            return null;
+        }
+
+        // AnyNode (0) is by definition not "owned".
+        return owned.Where(n => n != MongoConstants.AnyNode && !live.Contains(n)).ToHashSet();
     }
 
     /// <summary>

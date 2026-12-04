@@ -8,14 +8,17 @@ using Wolverine.Runtime.Agents;
 
 namespace Wolverine.MongoDB.Tests;
 
+/// <summary>
+/// The dead-node sweep of an Ancillary store, which has no node documents of its own and judges liveness by the
+/// Main store's nodes. Each fact reuses one store across its sweeps, because the previous dead set is per-store state.
+/// </summary>
 [Collection("mongodb")]
 public class ancillary_orphan_sweep
 {
     private readonly AppFixture _fixture;
     public ancillary_orphan_sweep(AppFixture fixture) => _fixture = fixture;
 
-    [Fact]
-    public async Task ancillary_sweep_must_not_release_rows_of_a_node_that_is_alive_in_the_main_store()
+    private async Task<(MongoDbMessageStore Main, MongoDbMessageStore Ancillary)> BuildStores()
     {
         var main = new MongoDbMessageStore(_fixture.Client, "sweep_main", new WolverineOptions());
         var ancillary = new MongoDbMessageStore(_fixture.Client, "sweep_ancillary", new WolverineOptions())
@@ -24,27 +27,141 @@ public class ancillary_orphan_sweep
         };
         await main.Admin.RebuildAsync();
         await ancillary.Admin.RebuildAsync();
+        return (main, ancillary);
+    }
 
-        // The node is registered in the Main store.
-        var liveNumber = await main.Nodes.PersistAsync(new WolverineNode
-        {
-            NodeId = Guid.NewGuid(), ControlUri = new Uri("dbcontrol://live"), Version = new Version(1, 0, 0)
-        }, CancellationToken.None);
+    private static Task<int> Register(MongoDbMessageStore main) => main.Nodes.PersistAsync(new WolverineNode
+    {
+        NodeId = Guid.NewGuid(), ControlUri = new Uri("dbcontrol://live"), Version = new Version(1, 0, 0)
+    }, CancellationToken.None);
 
-        // Its outbox row is in the Ancillary database.
-        var inFlight = ObjectMother.Envelope();
-        inFlight.Destination = new Uri("local://in-flight");
-        await ancillary.Outbox.StoreOutgoingAsync(inFlight, liveNumber);
+    private static async Task<Envelope> StoreOutgoingOwnedBy(MongoDbMessageStore store, int ownerId)
+    {
+        var envelope = ObjectMother.Envelope();
+        envelope.Destination = new Uri("local://in-flight");
+        await store.Outbox.StoreOutgoingAsync(envelope, ownerId);
+        return envelope;
+    }
 
+    private static async Task<Envelope> StoreIncomingOwnedBy(MongoDbMessageStore store, int ownerId)
+    {
+        var envelope = ObjectMother.Envelope();
+        envelope.Destination = new Uri("local://in-flight-in");
+        envelope.OwnerId = ownerId;
+        await store.Inbox.StoreIncomingAsync(envelope);
+        return envelope;
+    }
+
+    private static async Task<int> OutgoingOwnerOf(MongoDbMessageStore store, Guid id)
+        => (await store.Admin.AllOutgoingAsync()).Single(x => x.Id == id).OwnerId;
+
+    private static async Task<int> IncomingOwnerOf(MongoDbMessageStore store, Guid id)
+        => (await store.Admin.AllIncomingAsync()).Single(x => x.Id == id).OwnerId;
+
+    private static MongoDbDurabilityAgent AgentFor(MongoDbMessageStore store, IMessageStore mainStore)
+    {
         var (runtime, stub) = Stub<IWolverineRuntime>.Create();
         stub.Members["get_DurabilitySettings"] = _ => new DurabilitySettings { Mode = DurabilityMode.Balanced };
         stub.Members["get_LoggerFactory"] = _ => NullLoggerFactory.Instance;
         stub.Members["get_Cancellation"] = _ => CancellationToken.None;
-        new MongoDbDurabilityAgent(runtime, ancillary).RunsOrphanSweep.ShouldBeTrue();
+        stub.Members["get_Storage"] = _ => mainStore;
+        return new MongoDbDurabilityAgent(runtime, store);
+    }
 
-        await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None);
-        await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None);
+    [Fact]
+    public async Task ancillary_sweep_must_not_release_rows_of_a_node_that_is_alive_in_the_main_store()
+    {
+        var (main, ancillary) = await BuildStores();
 
-        (await ancillary.Admin.AllOutgoingAsync()).Single(x => x.Id == inFlight.Id).OwnerId.ShouldBe(liveNumber);
+        // The node is registered in the Main store.
+        var liveNumber = await Register(main);
+
+        // Its outbox row is in the Ancillary database.
+        var inFlight = await StoreOutgoingOwnedBy(ancillary, liveNumber);
+
+        var agent = AgentFor(ancillary, main);
+        agent.RunsOrphanSweep.ShouldBeTrue();
+
+        await agent.SweepOrphanedOwnershipAsync(CancellationToken.None);
+        await agent.SweepOrphanedOwnershipAsync(CancellationToken.None);
+
+        (await OutgoingOwnerOf(ancillary, inFlight.Id)).ShouldBe(liveNumber);
+    }
+
+    [Fact]
+    public async Task ancillary_sweep_releases_the_rows_of_a_node_gone_from_the_main_store_after_two_sweeps()
+    {
+        var (main, ancillary) = await BuildStores();
+        var liveNumber = await Register(main);
+        var deadNode = new WolverineNode
+        {
+            NodeId = Guid.NewGuid(), ControlUri = new Uri("dbcontrol://dead"), Version = new Version(1, 0, 0)
+        };
+        var deadNumber = await main.Nodes.PersistAsync(deadNode, CancellationToken.None);
+
+        var liveRow = await StoreOutgoingOwnedBy(ancillary, liveNumber);
+        var deadIncoming = await StoreIncomingOwnedBy(ancillary, deadNumber);
+        var deadOutgoing = await StoreOutgoingOwnedBy(ancillary, deadNumber);
+
+        // The node document goes from the Main store; its rows in the Ancillary database stay owned.
+        await main.Nodes.DeleteAsync(deadNode.NodeId, deadNumber);
+        var agent = AgentFor(ancillary, main);
+
+        (await agent.SweepOrphanedOwnershipAsync(CancellationToken.None)).ShouldBe(0, "first observation only");
+        (await agent.SweepOrphanedOwnershipAsync(CancellationToken.None)).ShouldBe(2);
+
+        (await IncomingOwnerOf(ancillary, deadIncoming.Id)).ShouldBe(MongoConstants.AnyNode);
+        (await OutgoingOwnerOf(ancillary, deadOutgoing.Id)).ShouldBe(MongoConstants.AnyNode);
+        (await OutgoingOwnerOf(ancillary, liveRow.Id)).ShouldBe(liveNumber);
+    }
+
+    [Fact]
+    public async Task ancillary_sweep_releases_nothing_when_the_main_store_has_no_live_nodes()
+    {
+        var (main, ancillary) = await BuildStores();
+        var row = await StoreOutgoingOwnedBy(ancillary, 7);
+        var agent = AgentFor(ancillary, main);
+
+        (await agent.SweepOrphanedOwnershipAsync(CancellationToken.None)).ShouldBe(0);
+        (await agent.SweepOrphanedOwnershipAsync(CancellationToken.None)).ShouldBe(0);
+        (await agent.SweepOrphanedOwnershipAsync(CancellationToken.None)).ShouldBe(0);
+
+        (await OutgoingOwnerOf(ancillary, row.Id)).ShouldBe(7);
+    }
+
+    [Fact]
+    public async Task ancillary_sweep_releases_nothing_when_the_main_store_lookup_fails()
+    {
+        var (_, ancillary) = await BuildStores();
+        var row = await StoreIncomingOwnedBy(ancillary, 7);
+
+        var (nodes, stub) = Stub<INodeAgentPersistence>.Create();
+        stub.Members[nameof(INodeAgentPersistence.LoadAllNodesAsync)] =
+            _ => Task.FromException<IReadOnlyList<WolverineNode>>(new InvalidOperationException("Main store unreachable"));
+
+        await Should.ThrowAsync<InvalidOperationException>(() => ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes));
+        await Should.ThrowAsync<InvalidOperationException>(() => ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes));
+
+        (await IncomingOwnerOf(ancillary, row.Id)).ShouldBe(7);
+    }
+
+    [Fact]
+    public async Task ancillary_sweep_does_not_release_a_node_that_registered_in_the_main_store_between_sweeps()
+    {
+        var (main, ancillary) = await BuildStores();
+        await Register(main);
+        var agent = AgentFor(ancillary, main);
+
+        await agent.SweepOrphanedOwnershipAsync(CancellationToken.None);
+
+        var newcomer = await Register(main);
+        var incoming = await StoreIncomingOwnedBy(ancillary, newcomer);
+        var outgoing = await StoreOutgoingOwnedBy(ancillary, newcomer);
+
+        (await agent.SweepOrphanedOwnershipAsync(CancellationToken.None)).ShouldBe(0);
+        (await agent.SweepOrphanedOwnershipAsync(CancellationToken.None)).ShouldBe(0);
+
+        (await IncomingOwnerOf(ancillary, incoming.Id)).ShouldBe(newcomer);
+        (await OutgoingOwnerOf(ancillary, outgoing.Id)).ShouldBe(newcomer);
     }
 }
