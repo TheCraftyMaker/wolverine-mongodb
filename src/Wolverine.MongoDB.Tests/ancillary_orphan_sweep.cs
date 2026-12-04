@@ -37,7 +37,9 @@ public class ancillary_orphan_sweep
 
     private static Task<int> Register(MongoDbMessageStore main) => main.Nodes.PersistAsync(new WolverineNode
     {
-        NodeId = Guid.NewGuid(), ControlUri = new Uri("dbcontrol://live"), Version = new Version(1, 0, 0)
+        NodeId = Guid.NewGuid(),
+        ControlUri = new Uri("dbcontrol://live"),
+        Version = new Version(1, 0, 0)
     }, Ct);
 
     // A node document for a chosen number, written without the counter that PersistAsync allocates from.
@@ -110,7 +112,9 @@ public class ancillary_orphan_sweep
         var liveNumber = await Register(main);
         var deadNode = new WolverineNode
         {
-            NodeId = Guid.NewGuid(), ControlUri = new Uri("dbcontrol://dead"), Version = new Version(1, 0, 0)
+            NodeId = Guid.NewGuid(),
+            ControlUri = new Uri("dbcontrol://dead"),
+            Version = new Version(1, 0, 0)
         };
         var deadNumber = await main.Nodes.PersistAsync(deadNode, Ct);
 
