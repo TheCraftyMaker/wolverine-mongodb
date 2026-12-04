@@ -181,7 +181,7 @@ public class MongoDbDurabilityAgent : IAgent
             {
                 try
                 {
-                    await _parent.ReleaseDeadNodeOwnershipAsync(token);
+                    await SweepOrphanedOwnershipAsync(token);
                 }
                 catch (Exception e) when (!token.IsCancellationRequested)
                 {
@@ -192,6 +192,12 @@ public class MongoDbDurabilityAgent : IAgent
             }
         }, token);
     }
+
+    /// <summary>
+    /// Runs one dead-node ownership sweep. A store that is not Main judges liveness by the Main store's nodes.
+    /// </summary>
+    internal Task<int> SweepOrphanedOwnershipAsync(CancellationToken token)
+        => _parent.ReleaseDeadNodeOwnershipAsync(token, _runtime.Storage.Nodes);
 
     private async Task runScheduledJobs(CancellationToken token)
     {
