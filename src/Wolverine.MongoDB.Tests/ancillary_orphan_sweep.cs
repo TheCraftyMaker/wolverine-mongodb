@@ -19,11 +19,14 @@ public class ancillary_orphan_sweep
     public ancillary_orphan_sweep(AppFixture fixture) => _fixture = fixture;
 
     private const string MainDatabase = "sweep_main";
+    private const string AncillaryDatabase = "sweep_ancillary";
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private async Task<(MongoDbMessageStore Main, MongoDbMessageStore Ancillary)> BuildStores()
     {
         var main = new MongoDbMessageStore(_fixture.Client, MainDatabase, new WolverineOptions());
-        var ancillary = new MongoDbMessageStore(_fixture.Client, "sweep_ancillary", new WolverineOptions())
+        var ancillary = new MongoDbMessageStore(_fixture.Client, AncillaryDatabase, new WolverineOptions())
         {
             Role = MessageStoreRole.Ancillary
         };
@@ -35,7 +38,7 @@ public class ancillary_orphan_sweep
     private static Task<int> Register(MongoDbMessageStore main) => main.Nodes.PersistAsync(new WolverineNode
     {
         NodeId = Guid.NewGuid(), ControlUri = new Uri("dbcontrol://live"), Version = new Version(1, 0, 0)
-    }, CancellationToken.None);
+    }, Ct);
 
     // A node document for a chosen number, written without the counter that PersistAsync allocates from.
     private static NodeDocument NodeDocumentFor(int nodeNumber) => new()
@@ -94,8 +97,8 @@ public class ancillary_orphan_sweep
         var agent = AgentFor(ancillary, main);
         agent.RunsOrphanSweep.ShouldBeTrue();
 
-        await agent.SweepOrphanedOwnershipAsync(CancellationToken.None);
-        await agent.SweepOrphanedOwnershipAsync(CancellationToken.None);
+        await agent.SweepOrphanedOwnershipAsync(Ct);
+        await agent.SweepOrphanedOwnershipAsync(Ct);
 
         (await OutgoingOwnerOf(ancillary, inFlight.Id)).ShouldBe(liveNumber);
     }
@@ -109,7 +112,7 @@ public class ancillary_orphan_sweep
         {
             NodeId = Guid.NewGuid(), ControlUri = new Uri("dbcontrol://dead"), Version = new Version(1, 0, 0)
         };
-        var deadNumber = await main.Nodes.PersistAsync(deadNode, CancellationToken.None);
+        var deadNumber = await main.Nodes.PersistAsync(deadNode, Ct);
 
         var liveRow = await StoreOutgoingOwnedBy(ancillary, liveNumber);
         var deadIncoming = await StoreIncomingOwnedBy(ancillary, deadNumber);
@@ -119,8 +122,8 @@ public class ancillary_orphan_sweep
         await main.Nodes.DeleteAsync(deadNode.NodeId, deadNumber);
         var agent = AgentFor(ancillary, main);
 
-        (await agent.SweepOrphanedOwnershipAsync(CancellationToken.None)).ShouldBe(0, "first observation only");
-        (await agent.SweepOrphanedOwnershipAsync(CancellationToken.None)).ShouldBe(2);
+        (await agent.SweepOrphanedOwnershipAsync(Ct)).ShouldBe(0, "first observation only");
+        (await agent.SweepOrphanedOwnershipAsync(Ct)).ShouldBe(2);
 
         (await IncomingOwnerOf(ancillary, deadIncoming.Id)).ShouldBe(MongoConstants.AnyNode);
         (await OutgoingOwnerOf(ancillary, deadOutgoing.Id)).ShouldBe(MongoConstants.AnyNode);
@@ -134,8 +137,8 @@ public class ancillary_orphan_sweep
         var row = await StoreOutgoingOwnedBy(ancillary, 7);
         var agent = AgentFor(ancillary, main);
 
-        (await agent.SweepOrphanedOwnershipAsync(CancellationToken.None)).ShouldBe(0);
-        (await agent.SweepOrphanedOwnershipAsync(CancellationToken.None)).ShouldBe(0);
+        (await agent.SweepOrphanedOwnershipAsync(Ct)).ShouldBe(0);
+        (await agent.SweepOrphanedOwnershipAsync(Ct)).ShouldBe(0);
 
         (await OutgoingOwnerOf(ancillary, row.Id)).ShouldBe(7);
     }
@@ -150,8 +153,8 @@ public class ancillary_orphan_sweep
         stub.Members[nameof(INodeAgentPersistence.LoadAllNodesAsync)] =
             _ => Task.FromException<IReadOnlyList<WolverineNode>>(new InvalidOperationException("Main store unreachable"));
 
-        await Should.ThrowAsync<InvalidOperationException>(() => ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes));
-        await Should.ThrowAsync<InvalidOperationException>(() => ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes));
+        await Should.ThrowAsync<InvalidOperationException>(() => ancillary.ReleaseDeadNodeOwnershipAsync(Ct, nodes));
+        await Should.ThrowAsync<InvalidOperationException>(() => ancillary.ReleaseDeadNodeOwnershipAsync(Ct, nodes));
 
         (await IncomingOwnerOf(ancillary, row.Id)).ShouldBe(7);
     }
@@ -164,18 +167,18 @@ public class ancillary_orphan_sweep
         var agent = AgentFor(ancillary, main);
 
         // Node 2 is registered and owns a row, so the first sweep looks up the Main store and sees only node 2.
-        await mainNodes.InsertOneAsync(NodeDocumentFor(2), cancellationToken: CancellationToken.None);
+        await mainNodes.InsertOneAsync(NodeDocumentFor(2), cancellationToken: Ct);
         await StoreOutgoingOwnedBy(ancillary, 2);
-        (await agent.SweepOrphanedOwnershipAsync(CancellationToken.None)).ShouldBe(0);
+        (await agent.SweepOrphanedOwnershipAsync(Ct)).ShouldBe(0);
 
         // Node 1 took its number first but writes its document later, then claims rows. A live list kept from the first
         // sweep would judge node 1 dead even below that list's highest number, and release its rows on the next sweep.
-        await mainNodes.InsertOneAsync(NodeDocumentFor(1), cancellationToken: CancellationToken.None);
+        await mainNodes.InsertOneAsync(NodeDocumentFor(1), cancellationToken: Ct);
         var incoming = await StoreIncomingOwnedBy(ancillary, 1);
         var outgoing = await StoreOutgoingOwnedBy(ancillary, 1);
 
-        (await agent.SweepOrphanedOwnershipAsync(CancellationToken.None)).ShouldBe(0);
-        (await agent.SweepOrphanedOwnershipAsync(CancellationToken.None)).ShouldBe(0);
+        (await agent.SweepOrphanedOwnershipAsync(Ct)).ShouldBe(0);
+        (await agent.SweepOrphanedOwnershipAsync(Ct)).ShouldBe(0);
 
         (await IncomingOwnerOf(ancillary, incoming.Id)).ShouldBe(1);
         (await OutgoingOwnerOf(ancillary, outgoing.Id)).ShouldBe(1);
@@ -201,11 +204,11 @@ public class ancillary_orphan_sweep
             return [new WolverineNode { AssignedNodeNumber = liveNumber }];
         }
 
-        (await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes)).ShouldBe(0);
-        (await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes)).ShouldBe(0, "first observation only");
+        (await ancillary.ReleaseDeadNodeOwnershipAsync(Ct, nodes)).ShouldBe(0);
+        (await ancillary.ReleaseDeadNodeOwnershipAsync(Ct, nodes)).ShouldBe(0, "first observation only");
         (await OutgoingOwnerOf(ancillary, lateRow!.Id)).ShouldBe(lateOwner);
 
-        (await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes)).ShouldBe(1);
+        (await ancillary.ReleaseDeadNodeOwnershipAsync(Ct, nodes)).ShouldBe(1);
         (await OutgoingOwnerOf(ancillary, lateRow.Id)).ShouldBe(MongoConstants.AnyNode);
         (await OutgoingOwnerOf(ancillary, liveRow.Id)).ShouldBe(liveNumber);
     }
@@ -226,9 +229,9 @@ public class ancillary_orphan_sweep
         var (nodes, stub) = Stub<INodeAgentPersistence>.Create();
         stub.Members[nameof(INodeAgentPersistence.LoadAllNodesAsync)] = _ => Task.FromResult(answers.Dequeue());
 
-        (await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes)).ShouldBe(0, "first observation");
-        (await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes)).ShouldBe(0, "no judgement");
-        (await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes)).ShouldBe(1, "second observation");
+        (await ancillary.ReleaseDeadNodeOwnershipAsync(Ct, nodes)).ShouldBe(0, "first observation");
+        (await ancillary.ReleaseDeadNodeOwnershipAsync(Ct, nodes)).ShouldBe(0, "no judgement");
+        (await ancillary.ReleaseDeadNodeOwnershipAsync(Ct, nodes)).ShouldBe(1, "second observation");
 
         (await OutgoingOwnerOf(ancillary, row.Id)).ShouldBe(MongoConstants.AnyNode);
     }
@@ -242,14 +245,14 @@ public class ancillary_orphan_sweep
             _ => Task.FromResult<IReadOnlyList<WolverineNode>>([new WolverineNode { AssignedNodeNumber = 1 }]);
 
         var first = await StoreOutgoingOwnedBy(ancillary, 5);
-        (await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes)).ShouldBe(0, "first observation");
+        (await ancillary.ReleaseDeadNodeOwnershipAsync(Ct, nodes)).ShouldBe(0, "first observation");
 
         await ancillary.Outbox.DeleteOutgoingAsync(first);
-        (await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes)).ShouldBe(0, "nothing owned");
+        (await ancillary.ReleaseDeadNodeOwnershipAsync(Ct, nodes)).ShouldBe(0, "nothing owned");
 
         // Two observations of node 5 that are not consecutive do not confirm it.
         var second = await StoreOutgoingOwnedBy(ancillary, 5);
-        (await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes)).ShouldBe(0);
+        (await ancillary.ReleaseDeadNodeOwnershipAsync(Ct, nodes)).ShouldBe(0);
         (await OutgoingOwnerOf(ancillary, second.Id)).ShouldBe(5);
     }
 
@@ -264,6 +267,6 @@ public class ancillary_orphan_sweep
         // The stub answers no member, so a lookup would throw.
         var (nodes, _) = Stub<INodeAgentPersistence>.Create();
 
-        (await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes)).ShouldBe(0);
+        (await ancillary.ReleaseDeadNodeOwnershipAsync(Ct, nodes)).ShouldBe(0);
     }
 }
