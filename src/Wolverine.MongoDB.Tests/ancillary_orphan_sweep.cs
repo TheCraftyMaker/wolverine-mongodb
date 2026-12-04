@@ -195,6 +195,49 @@ public class ancillary_orphan_sweep
     }
 
     [Fact]
+    public async Task a_sweep_that_cannot_judge_liveness_keeps_the_previous_dead_set()
+    {
+        var (_, ancillary) = await BuildStores();
+        var row = await StoreOutgoingOwnedBy(ancillary, 5);
+
+        // The Main store answers with node 1, then with no node at all, then with node 1 again.
+        var answers = new Queue<IReadOnlyList<WolverineNode>>(
+        [
+            [new WolverineNode { AssignedNodeNumber = 1 }],
+            [],
+            [new WolverineNode { AssignedNodeNumber = 1 }]
+        ]);
+        var (nodes, stub) = Stub<INodeAgentPersistence>.Create();
+        stub.Members[nameof(INodeAgentPersistence.LoadAllNodesAsync)] = _ => Task.FromResult(answers.Dequeue());
+
+        (await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes)).ShouldBe(0, "first observation");
+        (await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes)).ShouldBe(0, "no judgement");
+        (await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes)).ShouldBe(1, "second observation");
+
+        (await OutgoingOwnerOf(ancillary, row.Id)).ShouldBe(MongoConstants.AnyNode);
+    }
+
+    [Fact]
+    public async Task a_sweep_that_finds_no_owned_row_forgets_the_previous_dead_set()
+    {
+        var (_, ancillary) = await BuildStores();
+        var (nodes, stub) = Stub<INodeAgentPersistence>.Create();
+        stub.Members[nameof(INodeAgentPersistence.LoadAllNodesAsync)] =
+            _ => Task.FromResult<IReadOnlyList<WolverineNode>>([new WolverineNode { AssignedNodeNumber = 1 }]);
+
+        var first = await StoreOutgoingOwnedBy(ancillary, 5);
+        (await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes)).ShouldBe(0, "first observation");
+
+        await ancillary.Outbox.DeleteOutgoingAsync(first);
+        (await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes)).ShouldBe(0, "nothing owned");
+
+        // Two observations of node 5 that are not consecutive do not confirm it.
+        var second = await StoreOutgoingOwnedBy(ancillary, 5);
+        (await ancillary.ReleaseDeadNodeOwnershipAsync(CancellationToken.None, nodes)).ShouldBe(0);
+        (await OutgoingOwnerOf(ancillary, second.Id)).ShouldBe(5);
+    }
+
+    [Fact]
     public async Task a_sweep_with_no_owned_rows_does_not_look_up_the_main_store()
     {
         var (_, ancillary) = await BuildStores();
