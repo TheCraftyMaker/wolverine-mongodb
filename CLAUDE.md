@@ -473,6 +473,16 @@ every PR exercises the freshly built package.
 
 ---
 
+## Checking
+
+Before you report a code change as done:
+
+- Run the full test project, which includes the multinode tests. The commands are in "Build & Test".
+- Compare the behavior of the branch with `main`.
+- Ask one fresh reviewer subagent to review the diff. Stop after two review rounds.
+
+---
+
 ## Versioning & Release
 
 - Version in `Directory.Build.props` (set in the gate-2 release PR before tagging)
